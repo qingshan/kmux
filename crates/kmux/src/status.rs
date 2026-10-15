@@ -38,6 +38,12 @@ pub struct Status {
     pub agent_panes: Vec<crate::api::Pane>,
     pub session: Option<String>,
     #[serde(default)]
+    pub saved_places: Vec<crate::places::SavedPlace>,
+    #[serde(default)]
+    pub compose_draft: String,
+    #[serde(default)]
+    pub compose_receipt: Option<crate::compose::Receipt>,
+    #[serde(default)]
     pub hosts: Vec<HostInfo>,
     #[serde(default)]
     pub active_host: Option<String>,
@@ -111,6 +117,9 @@ impl Default for Status {
             tab_agents: Default::default(),
             agent_panes: Vec::new(),
             session: None,
+            saved_places: Vec::new(),
+            compose_draft: String::new(),
+            compose_receipt: None,
             hosts: Vec::new(),
             active_host: None,
             cwd: None,

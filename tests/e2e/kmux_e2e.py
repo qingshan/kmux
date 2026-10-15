@@ -18,6 +18,7 @@ cases. ``just demo`` adds the Kindle WAF tour and renders its video/animation
 artifacts.
 """
 import argparse
+from contextlib import ExitStack
 import importlib
 import json
 import os
@@ -36,6 +37,9 @@ from pathlib import Path
 sys.modules.setdefault("kmux_e2e", sys.modules[__name__])
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT.parent / "kindle"))
+from kindle_e2e import Page as BasePage
+from kindle_e2e import KindleFixture
 HERE = Path(__file__).parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
@@ -146,7 +150,7 @@ class ProxyPage:
         raise AssertionError("{}: {}".format(message, state))
 
 
-class KindlePage:
+class KindlePage(BasePage):
     """The same page vocabulary for the physical WAF.
 
     ``tap`` and ``press`` are genuine XTEST input; ``command`` is reserved for
@@ -155,6 +159,7 @@ class KindlePage:
     """
 
     def __init__(self, device, artifacts=None):
+        super().__init__(device)
         self.device, self.artifacts = device, artifacts or Artifacts()
         self.expectation = Expect(self)
 
@@ -169,11 +174,11 @@ class KindlePage:
     def tap(self, x, y, pause=300): self.device.gesture("tap {} {}\nsleep {}".format(x, y, pause))
     def press(self, key, pause=300): self.device.gesture("key {}\nsleep {}".format(key, pause))
     def type(self, text, pause=150): self.device.gesture("text {}\nsleep {}".format(text, pause))
-    def snapshot(self): return self.device.status()
+    def snapshot(self): return super().snapshot()
     def text(self, state): return "\n".join(state.get("screen", []) + state.get("scrollback", []))
 
     def expect(self, predicate, message="state did not match", timeout=30):
-        return self.device.wait(message, predicate, timeout=timeout)
+        return super().expect(predicate, message, timeout)
 
     def screenshot(self, label, caption=None, settle=2.5):
         time.sleep(settle)
@@ -202,45 +207,49 @@ class KindleE2E:
         self.device = Device()
         self.page = KindlePage(self.device)
         self._proxy = ProxyFixture()
+        self.fixture = KindleFixture(self.device)
+        self._stack = None
         self._old_host = ""
-        self._tmux, self._herdr = [], []
 
     def __enter__(self):
         config = json.loads(self._ssh(self._kindle_host,
                                       "cat /mnt/us/kmux/var/config.json").stdout)
         self._old_host = config.get("activeHost", "")
-        self._proxy.__enter__()
-        self.page.prevent_sleep(True)
+        self._stack = ExitStack()
+        try:
+            self._stack.enter_context(self._proxy)
+            self._stack.enter_context(self.fixture)
+            self._stack.callback(self._restore_host)
+        except BaseException:
+            self._stack.close()
+            self._stack = None
+            raise
         return self
+
+    def _restore_host(self):
+        if self._old_host:
+            self.page.command({"op": "host", "id": self._old_host})
 
     def hosts(self, hosts):
         self._proxy.set_hosts(hosts)
 
     def tmux(self, socket_name, setup):
+        from kindle_lib import tmux_kill
+        self._stack.callback(tmux_kill, self._proxy_host, socket_name)
         setup(self._proxy_host, socket_name)
-        self._tmux.append(socket_name)
 
     def herdr(self, session, setup):
+        from kindle_lib import herdr_stop
+        self._stack.callback(herdr_stop, self._proxy_host, session)
         setup(self._proxy_host, session)
-        self._herdr.append(session)
 
     def launch(self):
         from kindle_lib import launch_waf
         launch_waf(self._kindle_host)
 
     def __exit__(self, *unused):
-        from kindle_lib import herdr_stop, tmux_kill
-        try:
-            if self._old_host:
-                self.page.command({"op": "host", "id": self._old_host})
-        except Exception:
-            pass
-        self.page.prevent_sleep(False)
-        for socket_name in self._tmux:
-            tmux_kill(self._proxy_host, socket_name)
-        for session in self._herdr:
-            herdr_stop(self._proxy_host, session)
-        self._proxy.__exit__(*unused)
+        stack, self._stack = self._stack, None
+        return stack.__exit__(*unused)
 
 
 class LocalFixture:
@@ -350,8 +359,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--record", action="store_true", help="record the WAF tour and encode GIF/MP4")
     parser.add_argument("--kindle-recovery", action="store_true", help="check recovery on the connected Kindle")
+    parser.add_argument("--perf-send", action="store_true", help="repeat Kindle Compose Send timings")
+    parser.add_argument("--perf-idle", action="store_true", help="sample Kindle idle battery and framebuffer")
+    parser.add_argument("--send-trials", type=int, default=5)
+    parser.add_argument("--idle-minutes", type=int, default=10)
     args = parser.parse_args()
-    if args.kindle_recovery:
+    if args.perf_send or args.perf_idle:
+        perf = importlib.import_module("kindle_perf")
+        scenario("Kindle performance measurements", lambda: perf.main(args))
+    elif args.kindle_recovery:
         scenario("Kindle connection recovery", importlib.import_module("kindle_recovery").main)
     else:
         host_suite()

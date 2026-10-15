@@ -1,7 +1,7 @@
 //! Serialized WAF commands, configuration updates, and pane selection.
-use super::{state::*, Op, CONFIG_PATH};
-use kmuxd::api::Action;
-use kmuxd::config;
+use super::{state::*, Op, COMPOSE_PATH, CONFIG_PATH, PLACES_PATH};
+use kmuxd::api::{Action, Snapshot};
+use kmuxd::{compose, config, places};
 use std::path::Path;
 use std::sync::{atomic::Ordering, mpsc};
 
@@ -12,6 +12,140 @@ pub(crate) fn dispatch(rx: mpsc::Receiver<Op>) {
         let name = op["op"].as_str().unwrap_or("");
         let mut cfg = config::load(Path::new(CONFIG_PATH));
         match name {
+            "draft_set" => {
+                if let Some(draft) = op["text"].as_str().filter(|s| compose::valid_draft(s)) {
+                    let mut store = compose_store();
+                    store.draft = draft.into();
+                    match compose::save(Path::new(COMPOSE_PATH), &store) {
+                        Ok(()) => set_status(|s| s.compose_draft = draft.into()),
+                        Err(error) => set_status(|s| s.last_error = Some(error)),
+                    }
+                } else {
+                    set_status(|s| s.last_error = Some("Compose draft is too long".into()));
+                }
+                continue;
+            }
+            "draft_clear" => {
+                let store = compose::Store::default();
+                match compose::save(Path::new(COMPOSE_PATH), &store) {
+                    Ok(()) => set_status(|s| {
+                        s.compose_draft.clear();
+                        s.compose_receipt = None;
+                    }),
+                    Err(error) => set_status(|s| s.last_error = Some(error)),
+                }
+                continue;
+            }
+            "compose_send" => {
+                let id = op["id"].as_str().unwrap_or("");
+                let text = op["text"].as_str().unwrap_or("");
+                let enter = op["enter"].as_bool().unwrap_or(false);
+                if !compose::valid_id(id)
+                    || !compose::valid_draft(text)
+                    || (text.is_empty() && !enter)
+                {
+                    set_status(|s| s.last_error = Some("invalid Compose send".into()));
+                    continue;
+                }
+                if compose_store().receipt.as_ref().is_some_and(|r| r.id == id) {
+                    continue; // Duplicate LIPC delivery must never resend remote input.
+                }
+                let mut store = compose::Store {
+                    draft: text.into(),
+                    receipt: Some(compose::Receipt {
+                        id: id.into(),
+                        state: "sending".into(),
+                        detail: String::new(),
+                    }),
+                };
+                if let Err(error) = compose::save(Path::new(COMPOSE_PATH), &store) {
+                    store.receipt.as_mut().unwrap().state = "rejected".into();
+                    store.receipt.as_mut().unwrap().detail =
+                        format!("could not save draft: {error}");
+                    set_status(|s| {
+                        s.compose_draft = text.into();
+                        s.compose_receipt = store.receipt;
+                    });
+                    continue; // Never send input before the draft is durable.
+                }
+                set_status(|s| {
+                    s.compose_draft = text.into();
+                    s.compose_receipt = store.receipt.clone();
+                });
+                let expected_machine = op["expected_machine"].as_str().unwrap_or("");
+                let expected_pane = op["expected_pane"].as_str().unwrap_or("");
+                let (active_machine, in_copy_mode) = {
+                    let s = status_mutex().lock().unwrap();
+                    (s.active_host.clone().unwrap_or_default(), s.copy_mode)
+                };
+                let local_error = if expected_machine.is_empty()
+                    || expected_machine != active_machine
+                    || expected_pane.is_empty()
+                {
+                    Some("pane or machine changed; refresh before sending input")
+                } else if in_copy_mode {
+                    Some("leave copy mode before sending Compose text")
+                } else if cfg.proxy_url.is_empty() || cfg.token.is_empty() {
+                    Some("configure the proxy before sending Compose text")
+                } else {
+                    None
+                };
+                let result = if let Some(error) = local_error {
+                    Err(error.to_string())
+                } else {
+                    compose::send_actions(
+                        text,
+                        enter,
+                        |action| proxy.request(&cfg, action, Some(expected_pane.into())),
+                        |snapshot| apply_snapshot(snapshot.clone(), &mut selected_pane),
+                    )
+                };
+                match result {
+                    Ok(snapshot) => {
+                        apply_snapshot(snapshot, &mut selected_pane);
+                        store.draft.clear();
+                        store.receipt.as_mut().unwrap().state = "sent".into();
+                        if let Err(error) = compose::save(Path::new(COMPOSE_PATH), &store) {
+                            store.draft = text.into();
+                            store.receipt.as_mut().unwrap().state = "uncertain".into();
+                            store.receipt.as_mut().unwrap().detail = error;
+                        } else if let Some(clip) = kmuxd::normalize_clipboard_text(text) {
+                            set_status(|s| {
+                                kmuxd::remember_clipboard(&mut s.clipboard_history, clip)
+                            });
+                        }
+                    }
+                    Err(error) => {
+                        store.receipt.as_mut().unwrap().state = if local_error.is_some() {
+                            "rejected"
+                        } else {
+                            "uncertain"
+                        }
+                        .into();
+                        store.receipt.as_mut().unwrap().detail = error;
+                        let _ = compose::save(Path::new(COMPOSE_PATH), &store);
+                    }
+                }
+                set_status(|s| {
+                    s.compose_draft = store.draft;
+                    s.compose_receipt = store.receipt;
+                });
+                continue;
+            }
+            "place_toggle" => {
+                let place = serde_json::from_value::<places::SavedPlace>(op.clone());
+                let result = place.map_err(|e| e.to_string()).and_then(|place| {
+                    let mut saved = status_mutex().lock().unwrap().saved_places.clone();
+                    places::toggle(&mut saved, place)?;
+                    places::save(Path::new(PLACES_PATH), &saved)?;
+                    Ok(saved)
+                });
+                match result {
+                    Ok(saved) => set_status(|s| s.saved_places = saved),
+                    Err(error) => set_status(|s| s.last_error = Some(error)),
+                }
+                continue;
+            }
             "clipboard_remember" => {
                 if let Some(t) = op["text"]
                     .as_str()
@@ -202,15 +336,7 @@ pub(crate) fn dispatch(rx: mpsc::Receiver<Op>) {
         });
         match result {
             Ok(snapshot) => {
-                selected_pane = Some(snapshot.selection.pane.clone());
-                let old = status_mutex().lock().unwrap().clone();
-                let mut new = kmuxd::client::status(snapshot, &old);
-                set_status(|s| {
-                    // The foreground worker can update this after `old` was
-                    // captured. Only that worker owns the local UI state.
-                    new.ui_active = s.ui_active;
-                    *s = new;
-                });
+                apply_snapshot(snapshot, &mut selected_pane);
             }
             Err(e) => {
                 log_line(&format!("proxy: {e}"));
@@ -223,4 +349,23 @@ pub(crate) fn dispatch(rx: mpsc::Receiver<Op>) {
             }
         }
     }
+}
+
+fn compose_store() -> compose::Store {
+    let s = status_mutex().lock().unwrap();
+    compose::Store {
+        draft: s.compose_draft.clone(),
+        receipt: s.compose_receipt.clone(),
+    }
+}
+
+fn apply_snapshot(snapshot: Snapshot, selected_pane: &mut Option<String>) {
+    *selected_pane = Some(snapshot.selection.pane.clone());
+    let old = status_mutex().lock().unwrap().clone();
+    let mut new = kmuxd::client::status(snapshot, &old);
+    set_status(|s| {
+        // The foreground worker can update this after `old` was captured.
+        new.ui_active = s.ui_active;
+        *s = new;
+    });
 }

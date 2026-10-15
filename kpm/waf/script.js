@@ -78,6 +78,12 @@ var lastErrorText = null;
 var lastTermTapAt = 0;
 var composeSending = false;
 var composeGeneration = 0;
+var composeRequestId = "";
+var composeSequence = 0;
+var composeDraftTimer = null;
+var composeDraftGeneration = 0;
+var composeDiscarding = false;
+var lastComposeReceiptKey = "";
 var lastScrollRevision = 0;
 var setupDialogShown = false;
 var settingsDirty = false;
@@ -321,7 +327,8 @@ function loadClipboardHistory(index) {
 }
 
 function sendCmd(op) {
-    if (op && (op.op === "text" || op.op === "key" || op.op === "copy_mode" || op.op === "copy_search")) {
+    if (op && (op.op === "text" || op.op === "key" || op.op === "compose_send" ||
+            op.op === "copy_mode" || op.op === "copy_search")) {
         var pane = currentPaneInfo(lastData);
         op.expected_pane = pane.id || null;
         op.expected_machine = (lastData && lastData.activeHost) || "";
@@ -349,7 +356,8 @@ function sendCmd(op) {
             lastInputAt = Date.now();
             expectChangeFrom = null;
             pokeScreen();
-        } else if (kind === "list_files" || kind === "copy_mode" ||
+        } else if (kind === "compose_send" || kind === "draft_set" || kind === "draft_clear" ||
+                kind === "place_toggle" || kind === "list_files" || kind === "copy_mode" ||
                 kind === "watch_start") {
             /* Refresh status.json for the picker / WAF reopen; do not
                treat this as typed input waiting for a terminal echo. */
@@ -691,6 +699,7 @@ function render(data) {
         copyToKindleClipboard(data.clipboard);
     }
     lastData = data;
+    syncComposeStatus(data);
     syncSettings(data);
     paintDiagnose(data.diagnose);
     if (!data.configured) {
@@ -1095,7 +1104,41 @@ function connectionChip(data, offset) {
 
 var menuGroup = "sessions";
 var menuQueries = {};
-var menuGroups = ["hosts", "sessions", "panes", "agents"];
+var menuGroups = ["hosts", "sessions", "panes", "agents", "attention", "saved"];
+var lastPlaceToggleKey = "";
+var lastPlaceToggleAt = 0;
+
+function placeKey(place) {
+    return JSON.stringify([place.kind, place.host, place.session || "",
+        place.tab || "", place.pane || ""]);
+}
+
+function placeForRow(row) {
+    return {kind:row.kind,host:row.host || "",session:row.sess || "",
+        tab:row.idx || "",pane:row.pane || ""};
+}
+
+function savedPlaceIndex(places, row) {
+    var key = placeKey(placeForRow(row));
+    for (var i = 0; i < places.length; i++) {
+        if (placeKey(places[i]) === key) { return i; }
+    }
+    return -1;
+}
+
+function toggleSavedPlace(row) {
+    if (!row || !row.host || (row.kind !== "host" && row.kind !== "session" && row.kind !== "pane")) {
+        return;
+    }
+    var place = placeForRow(row);
+    var key = placeKey(place);
+    var now = Date.now();
+    if (key === lastPlaceToggleKey && now - lastPlaceToggleAt < 500) { return; }
+    lastPlaceToggleKey = key;
+    lastPlaceToggleAt = now;
+    place.op = "place_toggle";
+    sendCmd(place);
+}
 
 function renderMenuGroups(data) {
     for (var i = 0; i < menuGroups.length; i++) {
@@ -1109,7 +1152,8 @@ function renderMenuGroups(data) {
     var search = byId("f-menu-search");
     if (search && search.setAttribute) {
         search.setAttribute("placeholder", menuGroup === "panes" ?
-            "Search panes across hosts..." : "Search " + menuGroup + "...");
+            "Search panes across hosts..." : (menuGroup === "attention" ?
+            "Search agents needing input..." : "Search " + menuGroup + "..."));
     }
     var list = byId("menu-list");
     if (list && list.setAttribute) { list.setAttribute("aria-labelledby", "menu-group-" + menuGroup); }
@@ -1249,8 +1293,52 @@ function renderWindowMenu(data) {
         }
     } else if (menuGroup === "panes") {
         items = paneEntries(data);
-    } else {
+    } else if (menuGroup === "agents") {
         items = agentEntries(data);
+    } else if (menuGroup === "attention") {
+        items = blockedAgentEntries(data);
+    } else if (menuGroup === "saved") {
+        var saved = data.savedPlaces || [];
+        var available = [];
+        for (i = 0; i < hosts.length; i++) {
+            if (!groups[hosts[i].id] || !groups[hosts[i].id].unavailable) {
+                available.push({kind:"host",host:hosts[i].id,label:hosts[i].name || hosts[i].id,
+                    text:(hosts[i].name || hosts[i].id).toLowerCase(),active:hosts[i].id === activeHost});
+            }
+        }
+        for (i = 0; i < catalog.length; i++) {
+            var savedGroup = catalog[i];
+            if (savedGroup.unavailable) { continue; }
+            var savedHostName = savedGroup.machine;
+            for (j = 0; j < hosts.length; j++) {
+                if (hosts[j].id === savedGroup.machine) { savedHostName = hosts[j].name || savedGroup.machine; }
+            }
+            for (j = 0; j < (savedGroup.sessions || []).length; j++) {
+                var savedSession = savedGroup.sessions[j];
+                available.push({kind:"session",host:savedGroup.machine,sess:savedSession.id,
+                    label:savedHostName + " / " + (savedSession.name || savedSession.id),
+                    active:savedGroup.machine === activeHost && savedSession.id === data.session});
+            }
+        }
+        available = available.concat(paneEntries(data));
+        for (i = 0; i < saved.length; i++) {
+            var found = null;
+            for (j = 0; j < available.length; j++) {
+                if (placeKey(saved[i]) === placeKey(placeForRow(available[j]))) {
+                    found = available[j]; break;
+                }
+            }
+            if (found) {
+                items.push(found);
+            } else {
+                var fallback = saved[i].host + (saved[i].session ? " / " + saved[i].session : "") +
+                    (saved[i].pane ? " / " + saved[i].pane : "");
+                items.push({kind:saved[i].kind,host:saved[i].host,sess:saved[i].session,
+                    idx:saved[i].tab,pane:saved[i].pane,label:fallback + " — Unavailable",
+                    unavailable:true});
+            }
+            items[items.length - 1].text = items[items.length - 1].label.toLowerCase();
+        }
     }
     var shown = [];
     for (i = 0; i < items.length; i++) {
@@ -1268,12 +1356,19 @@ function renderWindowMenu(data) {
         menuRows.push(it);
         var kind = it.kind === "session" ? "host-session" : it.kind;
         var id = it.kind === "host" ? it.host : (it.kind === "session" ? it.sess : it.pane);
+        var canSave = it.kind === "host" || it.kind === "session" || it.kind === "pane";
+        var pinned = canSave && savedPlaceIndex(data.savedPlaces || [], it) >= 0;
         html += '<div class="win-menu-item' + (it.active ? " active" : "") +
+            (it.unavailable ? " saved-unavailable" : "") +
             '" data-kind="' + kind + '" data-host="' + esc(it.host || activeHost) +
             '" data-session="' + esc(it.sess || "") + '" data-tab="' + esc(it.idx || "") +
-            '" data-id="' + esc(id) + '">' +
+            '" data-id="' + esc(id) + '" data-unavailable="' + (it.unavailable ? "1" : "0") + '">' +
             '<span class="win-ico">' + (it.active ? ICON_ACTIVE : "\u00A0") + "</span>" +
             '<span class="win-ico">' + menuKindIcon(it.kind) + "</span>" +
+            (canSave ? '<button type="button" class="place-toggle" data-kind="save-toggle"' +
+                ' data-row="' + i + '" title="' + (pinned ? "Remove saved place" : "Save place") +
+                '" aria-label="' + (pinned ? "Remove saved place" : "Save place") +
+                '">' + (pinned ? "\u2605" : "\u2606") + '</button>' : "") +
             esc(it.label) + agentBadge(it.agents) + "</div>";
     }
     if (menuGroup === "sessions" && raw && validSessionName(raw) && !sessionNames[raw]) {
@@ -1283,6 +1378,8 @@ function renderWindowMenu(data) {
     }
     if (!menuRows.length && !html) {
         if (q) { html = '<div class="empty">No matches</div>'; }
+        else if (menuGroup === "saved") { html = '<div class="empty">No saved places. Use the star beside a host, session, or pane.</div>'; }
+        else if (menuGroup === "attention") { html = '<div class="empty">No agents need input.</div>'; }
         else if (menuGroup === "hosts" && !hosts.length) {
             html = '<div class="empty">No hosts configured</div>';
         }
@@ -2505,7 +2602,7 @@ function pickMenuResult() {
     if (!best && menuRows.length) {
         best = menuRows[0];
     }
-    if (best) {
+    if (best && !best.unavailable) {
         if (best.create) {
             createSessionByName(best.name);
         } else if (best.kind === "host") {
@@ -3003,6 +3100,65 @@ function composeVisible() {
     var pop = byId("term-compose");
     return !!(pop && pop.style.display !== "none");
 }
+function setComposeStatus(message) {
+    var inline = byId("compose-status");
+    var badge = byId("send-status");
+    if (inline) { inline.innerHTML = esc(message || ""); }
+    if (badge) {
+        var shortText = message.indexOf("Delivery uncertain") === 0 ? "Send uncertain" :
+            (message.indexOf("Not sent") === 0 ? "Not sent" : message);
+        badge.innerHTML = esc(shortText || "");
+        badge.style.display = message ? "" : "none";
+    }
+}
+function scheduleComposeDraft() {
+    if (composeSending) { return; }
+    var generation = ++composeDraftGeneration;
+    if (composeDraftTimer) { clearTimeout(composeDraftTimer); }
+    composeDraftTimer = setTimeout(function () {
+        if (generation !== composeDraftGeneration) { return; }
+        composeDraftTimer = null;
+        var field = byId("f-compose");
+        if (field) { sendCmd({op:"draft_set",text:field.value}); }
+    }, 400);
+}
+function syncComposeStatus(data) {
+    var receipt = data.composeReceipt;
+    if (composeDiscarding) {
+        if (!receipt) { composeDiscarding = false; setComposeStatus(""); }
+        return;
+    }
+    if (!receipt || (composeRequestId && receipt.id !== composeRequestId)) { return; }
+    var key = receipt.id + ":" + receipt.state;
+    if (key === lastComposeReceiptKey) { return; }
+    lastComposeReceiptKey = key;
+    var field = byId("f-compose");
+    if (receipt.state === "sending") {
+        composeSending = true;
+        if (field) { field.readOnly = true; }
+        setComposeStatus("Sending…");
+        return;
+    }
+    composeSending = false;
+    composeRequestId = "";
+    if (field) { field.readOnly = false; }
+    if (receipt.state === "sent") {
+        composeDraftGeneration++;
+        if (composeDraftTimer) { clearTimeout(composeDraftTimer); composeDraftTimer = null; }
+        if (field) { field.value = ""; }
+        if (composeVisible()) { hideCompose(); keepCaptureFocus(); }
+        setComposeStatus("Sent");
+        setTimeout(function () {
+            var badge = byId("send-status");
+            if (lastComposeReceiptKey === key && badge) { badge.style.display = "none"; }
+        }, 3000);
+    } else {
+        if (field && !field.value) { field.value = data.composeDraft || ""; }
+        setComposeStatus(receipt.state === "rejected" ?
+            "Not sent. Draft kept. " + (receipt.detail || "") :
+            "Delivery uncertain. Check the pane before resending.");
+    }
+}
 function hideCompose() {
     composeGeneration += 1;
     var pop = byId("term-compose");
@@ -3012,8 +3168,14 @@ function hideCompose() {
 }
 function cancelCompose() {
     hideCompose();
+    if (composeSending) { keepCaptureFocus(); return; }
+    composeDraftGeneration++;
+    if (composeDraftTimer) { clearTimeout(composeDraftTimer); composeDraftTimer = null; }
     var field = byId("f-compose");
     if (field) { field.value = ""; }
+    composeDiscarding = true;
+    if (sendCmd({op:"draft_clear"}) === false) { composeDiscarding = false; }
+    setComposeStatus("");
     lastTermTapAt = 0;
     keepCaptureFocus();
 }
@@ -3021,11 +3183,21 @@ function showCompose(text) {
     var pop = byId("term-compose");
     var field = byId("f-compose");
     if (!pop || !field) { return; }
+    if (composeSending && typeof text === "string") {
+        text = undefined; /* Keep the in-flight draft until Send resolves. */
+    }
+    if (typeof text === "string" && lastData && lastData.composeReceipt &&
+            lastData.composeReceipt.state === "uncertain" && lastData.composeDraft &&
+            text !== lastData.composeDraft) {
+        text = undefined; /* A new picker/snippet must not replace an unconfirmed send. */
+    }
     showView("view");
     kbWanted = false;
     pop.style.display = "";
     var generation = ++composeGeneration;
-    field.value = (typeof text === "string") ? text : "";
+    field.value = (typeof text === "string") ? text :
+        (composeSending && field.value ? field.value : ((lastData && lastData.composeDraft) || ""));
+    if (typeof text === "string") { scheduleComposeDraft(); }
     setTimeout(function () {
         if (composeVisible() && generation === composeGeneration) { field.focus(); }
     }, 0);
@@ -3034,20 +3206,25 @@ function sendCompose(withEnter) {
     var field = byId("f-compose");
     var text;
     if (!composeVisible() || composeSending) { return; }
-    composeSending = true;
     text = field ? field.value : "";
-    /* Consume before sending: this WebKit can deliver two mousedowns for one
-       visible tap, and each press-flash callback otherwise sees the same text. */
-    if (field) { field.value = ""; }
-    if (text) {
-        sendCmd({ op: "clipboard_remember", text: text });
-        /* paste:true wraps CSI 200~/201~ so fish does not autopair quotes. */
-        sendCmd({ op: "text", text: text, paste: true });
+    if (!text && !withEnter) { return; }
+    if (unescape(encodeURIComponent(text)).length > 65536) {
+        setComposeStatus("Not sent. Draft exceeds 64 KB.");
+        return;
     }
-    if (withEnter) { sendCmd({ op: "key", key: "Enter" }); }
-    hideCompose();
-    keepCaptureFocus();
-    setTimeout(function () { composeSending = false; }, 500);
+    composeDiscarding = false;
+    composeDraftGeneration++;
+    if (composeDraftTimer) { clearTimeout(composeDraftTimer); composeDraftTimer = null; }
+    composeRequestId = Date.now().toString(36) + "-" + (++composeSequence).toString(36);
+    composeSending = true;
+    if (field) { field.readOnly = true; }
+    setComposeStatus("Sending…");
+    if (sendCmd({op:"compose_send",id:composeRequestId,text:text,enter:!!withEnter}) === false) {
+        composeSending = false;
+        composeRequestId = "";
+        if (field) { field.readOnly = false; }
+        setComposeStatus("Not sent. Draft kept.");
+    }
 }
 
 function wireCompose() {
@@ -3077,6 +3254,7 @@ function wireCompose() {
         }
         return true;
     });
+    byId("f-compose").addEventListener("input", scheduleComposeDraft);
     document.addEventListener("mousedown", function (ev) {
         if (!composeVisible()) { return; }
         var node = ev.target || ev.srcElement;
@@ -3374,6 +3552,13 @@ document.addEventListener("DOMContentLoaded", function () {
         while (node && node !== this) {
             var kind = node.getAttribute && node.getAttribute("data-kind");
             var id = node.getAttribute && node.getAttribute("data-id");
+            if (kind === "save-toggle") {
+                if (ev.preventDefault) { ev.preventDefault(); }
+                if (ev.stopPropagation) { ev.stopPropagation(); }
+                toggleSavedPlace(menuRows[parseInt(node.getAttribute("data-row"), 10)]);
+                return;
+            }
+            if (node.getAttribute && node.getAttribute("data-unavailable") === "1") { return; }
             if (kind === "create-session" && id) {
                 createSessionByName(id);
                 return;

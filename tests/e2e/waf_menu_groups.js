@@ -18,7 +18,7 @@ fs.readFileSync('kpm/waf/index.html','utf8').replace(/\bid="([^"]+)"/g,function 
 assert.equal(elements['btn-agents'],undefined,'Agents is available in the switcher, not Tools');
 assert(elements['tab-settings'],'Settings is available in the main top bar');
 assert.equal(elements['menu-settings'],undefined,'Settings is not duplicated in the dropdown');
-['hosts','sessions','panes','agents'].forEach(function (name) {
+['hosts','sessions','panes','agents','attention','saved'].forEach(function (name) {
     var el=elements['menu-group-'+name];
     el.parentNode=elements['menu-groups'];
     el.attrs['data-menu-group']=name;
@@ -51,7 +51,7 @@ function tab(name) {
         preventDefault:function () {},stopPropagation:function () {}});
     flush();
     assert.equal(context.menuGroup,name);
-    ['hosts','sessions','panes','agents'].forEach(function (other) {
+    ['hosts','sessions','panes','agents','attention','saved'].forEach(function (other) {
         assert.equal(elements['menu-group-'+other].attrs['aria-selected'],other===name?'true':'false');
     });
 }
@@ -89,6 +89,19 @@ assert.equal(context.menuRows.length,2);
 assert(context.menuRows.every(function (r) { return r.kind==='agent'; }));
 assert(elements['menu-list'].innerHTML.indexOf(context.ICON_AGENT) !== -1);
 assert(elements['menu-list'].innerHTML.indexOf(context.ICON_PANE) === -1);
+tab('attention');
+assert.equal(context.menuRows.length,1);
+assert.equal(context.menuRows[0].host,'devbox');
+assert(elements['menu-list'].innerHTML.includes('Devbox / Remote / Review'));
+context.lastMenuPick=0; context.pickMenuResult();
+assert.deepEqual(JSON.parse(JSON.stringify(sent.pop())),
+    {op:'host_pane',id:'devbox',session:'s1',tab:'t1',pane:'p2'});
+data.sessionCatalog[1].agent_panes[0].agent.state='working';
+context.renderWindowMenu(data);
+assert.equal(context.menuRows.length,0);
+assert(elements['menu-list'].innerHTML.includes('No agents need input'));
+data.sessionCatalog[1].agent_panes[0].agent.state='blocked';
+tab('agents');
 search('devbox blocked');
 tab('panes');
 assert.equal(elements['f-menu-search'].value,'codex','per-group searches are retained');
@@ -119,4 +132,36 @@ elements['f-menu-search'].value='stale query';
 context.openWinMenu(); flush();
 assert.equal(context.menuGroup,'sessions','session chip defaults to sessions');
 assert.equal(elements['f-menu-search'].value,'','reopening clears stale queries');
+data.savedPlaces=[
+    {kind:'host',host:'devbox',session:'',tab:'',pane:''},
+    {kind:'session',host:'devbox',session:'s1',tab:'',pane:''},
+    {kind:'pane',host:'devbox',session:'s1',tab:'t1',pane:'p2'},
+    {kind:'pane',host:'outbox',session:'s1',tab:'t1',pane:'gone'}
+];
+tab('saved');
+assert.equal(context.menuRows.length,4);
+assert(elements['menu-list'].innerHTML.includes('Remote reviewer') === false);
+assert(elements['menu-list'].innerHTML.includes('Unavailable'));
+assert(elements['menu-list'].innerHTML.includes('Remove saved place'));
+context.lastMenuPick=0;
+context.pickMenuResult();
+assert.equal(sent.pop().op,'host','saved host uses ordinary host routing');
+search('devbox Remote Review codex');
+assert.equal(context.menuRows.length,1);
+context.lastMenuPick=0;
+context.pickMenuResult();
+assert.deepEqual(JSON.parse(JSON.stringify(sent.pop())),
+    {op:'host_pane',id:'devbox',session:'s1',tab:'t1',pane:'p2'});
+sent=[];
+search('gone');
+assert.equal(context.menuRows.length,1);
+context.lastMenuPick=0;
+context.pickMenuResult();
+assert.equal(sent.length,0,'a closed saved pane must not route selection');
+context.toggleSavedPlace(context.menuRows[0]);
+assert.deepEqual(JSON.parse(JSON.stringify(sent.pop())),
+    {kind:'pane',host:'outbox',session:'s1',tab:'t1',pane:'gone',op:'place_toggle'});
+data.savedPlaces=[];
+search('');
+assert(elements['menu-list'].innerHTML.includes('No saved places'));
 console.log('WAF navigation groups: isolated rows, tab taps, scoped search, exact selection and refresh persistence OK');

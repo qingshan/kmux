@@ -54,6 +54,13 @@ Raw frames and `frames.json` go to `target/demo/`. `tools/demo_build.py` renders
 the MP4, GIF, wide MP4, and poster under `dist/demo/`. `Artifacts` also supports
 standalone screenshot manifests and MP4 output for smaller scenarios.
 
+The first on-device Send, idle battery, and wake observations are recorded in
+[the 0.6.9 performance baseline](performance.md).
+Repeatable Send and idle commands are documented there. Send trials need
+Tesseract to verify the Compose overlay before typing; idle sampling needs
+Pillow. Both use an isolated 80×24 tmux pane and write timestamped reports
+under `target/e2e/`.
+
 Touch coordinates are framebuffer pixels measured for the target Kindle. If WAF
 layout changes, recalibrate before changing scenario coordinates. Keep device
 input in the shared page API so tests do not bypass the same interaction paths

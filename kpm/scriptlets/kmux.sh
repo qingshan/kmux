@@ -6,6 +6,7 @@
 # KeepLibraryEntry
 
 # Keep the launcher alive until KPM hands control to the WAF.
+setsid /mnt/us/kmux/scripts/mark-opened.sh </dev/null >/dev/null 2>&1 &
 setsid sh -c 'exec /var/local/kmc/bin/kpm launch kmux' </dev/null >/dev/null 2>&1 &
 wait $! || exit $?
 

@@ -78,11 +78,18 @@ and rollback notes.
 
 ## Use the app
 
-Tap the session chip to switch Hosts, Sessions, Panes, or Agents. Search is
+Tap the session chip to switch Hosts, Sessions, Panes, Agents, or Input. Search is
 scoped to the selected group. Tap tabs to switch windows, or open the tab menu
 for tab actions and existing-pane navigation. When an agent needs input, the
 terminal badge says **Needs input**; tap it to jump to that pane (or the next
-blocked pane). It never sends keystrokes.
+blocked pane). **Input** lists all detected agents needing a reply, with their
+host and session; tap one to open its pane. Navigation never sends keystrokes.
+
+Tap the star beside a host, session, or pane to save it. The **Saved** group
+shows those destinations in one list; tap a row to jump to it, or tap its star
+again to remove it. Closed or unavailable destinations stay visible for removal
+but cannot be selected. Saved places live in `/mnt/us/kmux/var/places.json` and
+survive package upgrades.
 
 The lower controls provide:
 
@@ -101,6 +108,11 @@ The lower controls provide:
 
 Double-tap the terminal to compose longer or multiline text. Enter sends the
 draft plus Enter; Shift+Enter adds a line; the send icon sends without Enter.
+Compose keeps the draft until the proxy confirms delivery. If the connection
+fails during Send, it shows **Delivery uncertain** and keeps the draft so you
+can inspect the pane before choosing whether to send again. Drafts survive app
+restarts in `/mnt/us/kmux/var/compose.json`; closing Compose without sending
+discards the draft.
 Copy mode freezes captured terminal history, supports search and selection, and
 returns yanked text to clipboard history.
 

@@ -75,6 +75,9 @@ pub fn status(snapshot: Snapshot, previous: &Status) -> Status {
     s.socks5 = previous.socks5.clone();
     s.diagnose = s.diagnose.clone().or(previous.diagnose.clone());
     s.clipboard_history = previous.clipboard_history.clone();
+    s.saved_places = previous.saved_places.clone();
+    s.compose_draft = previous.compose_draft.clone();
+    s.compose_receipt = previous.compose_receipt.clone();
     if let Some(text) = s.clipboard.as_deref() {
         if previous.clipboard.as_deref() != Some(text) {
             if let Some(text) = crate::normalize_clipboard_text(text) {
@@ -276,6 +279,13 @@ mod tests {
             ui_active: true,
             scroll_page: 40,
             proxy_url: "https://kmux.qingshan.dev".into(),
+            saved_places: vec![crate::places::SavedPlace {
+                kind: "host".into(),
+                host: "host".into(),
+                session: String::new(),
+                tab: String::new(),
+                pane: String::new(),
+            }],
             ..Status::default()
         };
         let snapshot = Snapshot {
@@ -302,6 +312,7 @@ mod tests {
             "proxy snapshots must preserve local foreground state"
         );
         assert_eq!(result.proxy_url, "https://kmux.qingshan.dev");
+        assert_eq!(result.saved_places, previous.saved_places);
     }
 
     #[test]

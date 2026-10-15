@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <title>kmux</title>
-<link rel="stylesheet" type="text/css" href="waf-base.css?v=0.6.6">
-<link rel="stylesheet" type="text/css" href="style.css?v=0.6.6">
+<link rel="stylesheet" type="text/css" href="waf-base.css?v=0.6.10">
+<link rel="stylesheet" type="text/css" href="style.css?v=0.6.10">
 </head>
 <body>
 <div class="page">
@@ -26,6 +26,8 @@
             <button type="button" id="menu-group-sessions" class="menu-group active" data-menu-group="sessions" role="tab" aria-controls="menu-list" aria-selected="true">Sessions</button>
             <button type="button" id="menu-group-panes" class="menu-group" data-menu-group="panes" role="tab" aria-controls="menu-list" aria-selected="false">Panes</button>
             <button type="button" id="menu-group-agents" class="menu-group" data-menu-group="agents" role="tab" aria-controls="menu-list" aria-selected="false">Agents</button>
+            <button type="button" id="menu-group-attention" class="menu-group" data-menu-group="attention" role="tab" aria-controls="menu-list" aria-selected="false" aria-label="Agents needing input">Input</button>
+            <button type="button" id="menu-group-saved" class="menu-group" data-menu-group="saved" role="tab" aria-controls="menu-list" aria-selected="false">Saved</button>
         </div>
         <div class="search-field" id="menu-search-field">
             <span class="search-icon">&#xF002;</span>
@@ -82,6 +84,7 @@
             <div id="compose-title" class="overlay-title">Send text to terminal</div>
         </div>
         <textarea id="f-compose" rows="5" cols="40" aria-label="Text to send" placeholder="Type or paste text..."></textarea>
+        <div id="compose-status" class="compose-status" role="status"></div>
         <div class="overlay-footer">
             <button type="button" id="btn-compose-send" class="overlay-icon overlay-primary active" title="Send text without Enter" aria-label="Send text without Enter"><span aria-hidden="true">&#xF1D8;</span></button>
             <div class="compose-hint">Enter: send text + Enter<br>Shift+Enter: new line</div>
@@ -116,6 +119,7 @@
         <div id="term-area" class="term-area">
             <div id="term" class="term-wrap"></div>
             <div id="state" class="state state-unknown" title="Connection status">Connecting&hellip;</div>
+            <div id="send-status" class="send-status" role="status" style="display:none"></div>
         </div>
         <!-- Shortcut panels + toolbar stay under the terminal; the Kindle
              keyboard is held open with them. -->
@@ -182,8 +186,8 @@
         <textarea id="clip-ta" class="hidden-capture"></textarea>
     </div>
 </div>
-<script type="text/javascript" src="waf-base.js?v=0.6.6"></script>
-<script type="text/javascript" src="script.js?v=0.6.6"></script>
-<script type="text/javascript" src="snippet-overlay.js?v=0.6.6"></script>
+<script type="text/javascript" src="waf-base.js?v=0.6.10"></script>
+<script type="text/javascript" src="script.js?v=0.6.10"></script>
+<script type="text/javascript" src="snippet-overlay.js?v=0.6.10"></script>
 </body>
 </html>

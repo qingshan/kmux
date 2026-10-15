@@ -1,20 +1,21 @@
 """Read-only terminal recovery checks; run via kmux_e2e.py --kindle-recovery."""
 from kmux_e2e import Artifacts, KindlePage
 from kindle_lib import Device, ROOT, launch_waf
+from kindle_e2e import KindleFixture
 
 
 def main():
     device = Device()
     artifacts = Artifacts(ROOT / 'target/e2e/recovery')
     page = KindlePage(device, artifacts)
-    prevent = device.ssh('lipc-get-prop com.lab126.powerd preventScreenSaver').stdout.strip()
 
     def live():
         return page.expect(lambda s: s.get('connected') and s.get('uiActive')
                            and not s.get('lastError'), 'connected foreground', timeout=40)
 
-    try:
-        page.prevent_sleep(True)
+    with KindleFixture(device) as fixture:
+        fixture.callback(device.wake)
+        fixture.callback(artifacts.animation)
         live()
         # Several snapshots must preserve the local foreground state.
         for _ in range(3):
@@ -45,11 +46,3 @@ def main():
         live()
         page.screenshot('reopened')
         print('Kindle recovery: HTTP errors, network loss, sleep/wake, reopen, foreground OK')
-    finally:
-        try:
-            device.wake()
-        finally:
-            try:
-                page.prevent_sleep(prevent == '1')
-            finally:
-                artifacts.animation()

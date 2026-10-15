@@ -1,8 +1,8 @@
 //! Kindle kmuxd process startup and shutdown.
 mod daemon;
 
-use daemon::{dispatch, lipc, state::*, workers, Op, CONFIG_PATH};
-use kmuxd::{config, LIPC_ERROR_DUPLICATE_SERVICE_NAME};
+use daemon::{dispatch, lipc, state::*, workers, Op, COMPOSE_PATH, CONFIG_PATH, PLACES_PATH};
+use kmuxd::{compose, config, places, LIPC_ERROR_DUPLICATE_SERVICE_NAME};
 use std::ffi::c_int;
 use std::path::Path;
 use std::sync::{atomic::Ordering, mpsc};
@@ -69,7 +69,12 @@ fn main() {
 
     status_mutex();
     let cfg = config::load(Path::new(CONFIG_PATH));
+    let saved_places = places::load(Path::new(PLACES_PATH));
+    let compose = compose::load(Path::new(COMPOSE_PATH));
     set_status(|s| {
+        s.saved_places = saved_places;
+        s.compose_draft = compose.draft;
+        s.compose_receipt = compose.receipt;
         s.configured = !cfg.proxy_url.is_empty() && !cfg.token.is_empty();
         s.proxy_url = cfg.proxy_url.clone();
         s.socks5 = cfg.socks5.clone();

@@ -70,7 +70,10 @@ assert.equal(elements["term-compose"].style.display, "none");
 sent = [];
 context.applyFileRow({ name: "my file.txt", dir: false });
 flush();
-assert.equal(sent.length, 0, "a file pick must not type into the terminal");
+assert(!sent.some(function (op) { return op.op === "text" || op.op === "key" || op.op === "compose_send"; }),
+    "a file pick must not type into the terminal");
+assert(sent.some(function (op) { return op.op === "draft_set" && op.text === "'my file.txt'"; }),
+    "a picked path is saved as a recoverable draft");
 assert.equal(elements["file-picker"].style.display, "none");
 assert.equal(elements["term-compose"].style.display, "");
 assert.equal(elements["f-compose"].value, "'my file.txt'");

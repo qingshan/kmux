@@ -28,6 +28,11 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys_path = str(ROOT.parent / "kindle")
+import sys
+if sys_path not in sys.path:
+    sys.path.insert(0, sys_path)
+from kindle_e2e import Device as BaseDevice
 KINDLE_HOST = os.environ.get("KMUX_E2E_KINDLE_HOST", "kindle")
 PROXY_HOST = os.environ.get("KMUX_E2E_OUTBOX_HOST", "outbox")
 STATUS_PATH = "/var/local/mesquite/kmux/status.json"
@@ -55,19 +60,25 @@ def ssh(host, command, **kw):
     return run(["ssh"] + SSH_OPTIONS + [host, command], **kw)
 
 
-class Device:
+class Device(BaseDevice):
     """The Kindle under test: daemon state, framebuffer captures, and gestures."""
 
     def __init__(self, host=KINDLE_HOST, status_path=STATUS_PATH):
-        self.host = host
+        super().__init__("kmux", host=host)
         self.status_path = status_path
-        self._input_ready = False
 
     def ssh(self, command, **kw):
-        return ssh(self.host, command, **kw)
+        return super().ssh(command, **kw)
 
     def status(self):
-        return json.loads(self.ssh(f"cat {self.status_path}").stdout)
+        return super().status()
+
+    def battery(self):
+        """Read Oasis battery counters without exposing device configuration."""
+        root = "/sys/class/power_supply/max77796-battery"
+        names = ("capacity", "current_avg", "voltage_now", "charge_now", "status")
+        values = self.ssh("; ".join(f"cat {root}/{name}" for name in names)).stdout.splitlines()
+        return dict(zip(names, values))
 
     def cmd(self, op):
         """One-way JSON op through the daemon's LIPC `cmd` property."""
@@ -75,9 +86,7 @@ class Device:
         self.ssh(f"lipc-set-prop dev.qingshan.kmuxd cmd '{payload}'")
 
     def prevent_sleep(self, on=True):
-        """Keep the Kindle awake for the duration of a run (best effort)."""
-        self.ssh(f"lipc-set-prop com.lab126.powerd preventScreenSaver "
-                 f"{1 if on else 0}", check=False)
+        return super().prevent_sleep(on)
 
     def home(self):
         self.ssh("lipc-set-prop com.lab126.appmgrd startdefault 1")
@@ -124,12 +133,7 @@ class Device:
             self.ssh(cleanup, check=False)
 
     def screenshot(self):
-        """Raw device framebuffer as PNG bytes."""
-        out = self.ssh('f=/tmp/kmux-shot.png; /usr/sbin/screenshot -f "$f"; cat "$f"',
-                       text=False, stdout=subprocess.PIPE).stdout
-        if not out.startswith(PNG_MAGIC):
-            raise RuntimeError("Kindle framebuffer capture failed")
-        return out
+        return super().screenshot()
 
     def snap(self, path, settle=3.0):
         """Capture the framebuffer; 3 s covers the WAF's 2.5 s idle refresh."""

@@ -38,7 +38,10 @@ vm.runInContext(fs.readFileSync('kpm/waf/script.js', 'utf8'), context);
 ['hideSnippetPop','hidePastePop','hideErrPop','closeWinMenu','closeActMenu']
     .forEach(function (name) { context[name] = function () {}; });
 context.showView = function () { context.holdVkb(); };
-context.sendCmd = function (op) { sent.push(op); };
+context.sendCmd = function (op) {
+    sent.push(op);
+    if (op.op === 'draft_clear') { context.composeDiscarding = false; }
+};
 context.afterPressFlash = function (fn) { timers.push(fn); };
 function flush() { while (timers.length) { timers.shift()(); } }
 function fire(target, kind, key, shift, y) {
@@ -66,48 +69,78 @@ fire(closeIcon, 'mousedown');
 flush();
 assert(!context.composeVisible());
 assert.strictEqual(doc.activeElement, capture);
-assert.equal(sent.length, 0);
+assert(!sent.some(function (op) { return op.op === 'compose_send'; }));
 
 context.showCompose('escape draft'); flush();
 fire(field, 'keydown', 27); flush();
 assert(!context.composeVisible());
-assert.equal(sent.length, 0);
+assert(!sent.some(function (op) { return op.op === 'compose_send'; }));
 context.showCompose('toolbar escape draft'); flush();
 context.sendWithMods('key','Escape'); flush();
 assert(!context.composeVisible());
-assert.equal(sent.length, 0);
+assert(!sent.some(function (op) { return op.op === 'compose_send'; }));
 
 context.showCompose('outside draft'); flush();
 fire(term, 'mousedown'); flush();
 assert(!context.composeVisible());
-assert.equal(sent.length, 0);
+assert(!sent.some(function (op) { return op.op === 'compose_send'; }));
 
 context.showCompose('old draft'); flush();
 fire(send, 'mousedown');
 fire(cancel, 'mousedown');
 context.showCompose('new draft'); flush();
-assert.equal(sent.length, 0, 'a cancelled Send callback must not send a new dialog draft');
+assert(!sent.some(function (op) { return op.op === 'compose_send'; }),
+    'a cancelled Send callback must not send a new dialog draft');
 fire(sendIcon, 'mousedown'); fire(sendIcon, 'mousedown'); flush();
-assert.equal(sent.filter(function (op) { return op.op === 'text'; }).length, 1);
+assert.equal(sent.filter(function (op) { return op.op === 'compose_send'; }).length, 1);
+assert(context.composeVisible(), 'the editor remains open until delivery is confirmed');
+assert.equal(field.value, 'new draft');
+var firstSend = sent.filter(function (op) { return op.op === 'compose_send'; })[0];
+context.syncComposeStatus({composeDraft:'old',
+    composeReceipt:{id:'older-send',state:'sent'}});
+assert(context.composeVisible(), 'a stale receipt cannot clear the new draft');
+context.syncComposeStatus({composeDraft:'',composeReceipt:{id:firstSend.id,state:'sent'}});
 assert(!context.composeVisible());
+assert.equal(field.value, '');
 sent = [];
 context.showCompose('with enter'); flush();
 fire(field, 'keydown', 13); fire(field, 'keydown', 13); flush();
-assert.equal(sent.filter(function (op) { return op.op === 'text'; }).length, 1);
-assert.equal(sent.filter(function (op) { return op.op === 'key' && op.key === 'Enter'; }).length, 1);
+assert.equal(sent.filter(function (op) { return op.op === 'compose_send'; }).length, 1);
+assert.equal(sent.filter(function (op) { return op.op === 'compose_send'; })[0].enter, true);
+var secondSend = sent.filter(function (op) { return op.op === 'compose_send'; })[0];
+fire(closeIcon,'mousedown'); flush();
+assert(!context.composeVisible());
+assert.equal(field.value,'with enter','closing during Send retains the draft');
+assert(!sent.some(function (op) { return op.op === 'draft_clear'; }));
+context.lastData={composeDraft:'with enter'};
+context.showCompose(); flush();
+assert.equal(field.value,'with enter');
+context.syncComposeStatus({composeDraft:'with enter',
+    composeReceipt:{id:secondSend.id,state:'uncertain',detail:'timeout'}});
+assert(context.composeVisible(), 'an uncertain send retains the editor');
+assert.equal(field.value, 'with enter');
+assert.equal(context.composeSending,false);
+context.lastData={composeDraft:'with enter',composeReceipt:{id:secondSend.id,state:'uncertain'}};
+context.showCompose('new snippet'); flush();
+assert.equal(field.value,'with enter','a snippet cannot replace an unconfirmed draft');
 
 sent = [];
+context.lastData={};
 context.showCompose('first line'); flush();
 var newline = fire(field, 'keydown', 13, true);
 assert(!newline.prevented, 'Shift+Enter must preserve the native textarea newline');
 assert(context.composeVisible());
-assert.equal(sent.length, 0, 'editing a newline must not send remote input');
+assert(!sent.some(function (op) { return op.op === 'compose_send'; }),
+    'editing a newline must not send remote input');
 field.value = 'first line\nsecond line λ'; // Browser inserts the newline, not the key handler.
 fire(sendIcon, 'mousedown'); fire(sendIcon, 'mousedown'); flush();
-assert.deepEqual(sent.filter(function (op) { return op.op === 'text'; }),
-    [{op:'text',text:'first line\nsecond line λ',paste:true}]);
-assert.equal(sent.filter(function (op) { return op.op === 'key'; }).length, 0,
+assert.equal(sent.filter(function (op) { return op.op === 'compose_send'; }).length,1);
+assert.equal(sent.filter(function (op) { return op.op === 'compose_send'; })[0].text,
+    'first line\nsecond line λ');
+assert.equal(sent.filter(function (op) { return op.op === 'compose_send'; })[0].enter,false,
     'paper-plane sends the draft without appending Enter');
+var thirdSend = sent.filter(function (op) { return op.op === 'compose_send'; })[0];
+context.syncComposeStatus({composeDraft:'',composeReceipt:{id:thirdSend.id,state:'sent'}});
 
 var markup = fs.readFileSync('kpm/waf/index.html', 'utf8');
 assert(/<textarea[^>]*id="f-compose"[^>]*rows="5"/.test(markup));
