@@ -7,22 +7,21 @@ use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::{Duration, Instant};
 
+fn lipc_get(service: &str, property: &str) -> Option<String> {
+    let output = Command::new("lipc-get-prop")
+        .args([service, property])
+        .output()
+        .ok()?;
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+/// kmux is worth polling for only while the screen is on and it is in front.
 fn app_is_foreground() -> bool {
-    let screen_active = Command::new("lipc-get-prop")
-        .args(["com.lab126.powerd", "state"])
-        .output()
-        .ok()
-        .filter(|output| output.status.success())
-        .is_some_and(|output| String::from_utf8_lossy(&output.stdout).trim() == "active");
-    if !screen_active {
-        return false;
-    }
-    Command::new("lipc-get-prop")
-        .args(["com.lab126.appmgrd", "activeApp"])
-        .output()
-        .ok()
-        .filter(|output| output.status.success())
-        .is_some_and(|output| String::from_utf8_lossy(&output.stdout).trim() == "dev.qingshan.kmux")
+    lipc_get("com.lab126.powerd", "state").as_deref() == Some("active")
+        && lipc_get("com.lab126.appmgrd", "activeApp").as_deref() == Some("dev.qingshan.kmux")
 }
 
 pub(crate) fn poll_thread() {
@@ -56,8 +55,8 @@ pub(crate) fn poll_thread() {
         };
         if events {
             let cfg = config::load(Path::new(CONFIG_PATH));
-            // Wait outside the input dispatcher. Timed capture also covers
-            // Herdr output, which is not a raw event stream.
+            // Wait outside the input dispatcher. The wait is short because
+            // events cover inventory only; terminal output needs timed polls.
             if proxy.wait_for_changes(&cfg, machine, revision).is_err() {
                 thread::sleep(Duration::from_millis(650));
             }
@@ -71,6 +70,7 @@ pub(crate) fn poll_thread() {
         }
     }
 }
+
 pub(crate) fn button_thread() {
     let device = config::load(Path::new(CONFIG_PATH)).buttons_device;
     let cdev = std::ffi::CString::new(device.as_str()).unwrap();

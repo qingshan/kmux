@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Host {
     #[serde(default)]
@@ -14,6 +14,9 @@ pub struct Host {
     pub herdr_session: String,
     #[serde(default)]
     pub herdr_socket: String,
+    /// Rex server address for `rex -S`; empty means the account's own server.
+    #[serde(default)]
+    pub rex_server: String,
     #[serde(default)]
     pub tmux_socket: String,
     pub id: String,
@@ -65,14 +68,11 @@ pub fn normalize(
             legacy_session.to_string()
         };
         hosts.push(Host {
-            backend: kmuxd::api::Backend::Tmux,
-            herdr_session: String::new(),
-            herdr_socket: String::new(),
-            tmux_socket: String::new(),
             id: id.clone(),
             name: id.clone(),
             target: legacy_target.to_string(),
             session,
+            ..Host::default()
         });
         if default_host.is_empty() {
             *default_host = id;
@@ -87,6 +87,13 @@ pub fn normalize(
         }
         if !h.tmux_socket.is_empty() && !valid_id(&h.tmux_socket) {
             return Err(format!("invalid tmux socket for {}", h.id));
+        }
+        if h.rex_server.starts_with('-')
+            || h.rex_server
+                .chars()
+                .any(|c| c.is_control() || c.is_whitespace())
+        {
+            return Err(format!("invalid Rex server for {}", h.id));
         }
         if h.name.is_empty() {
             h.name = h.id.clone();
@@ -136,16 +143,6 @@ pub enum ResolveError {
 }
 
 #[cfg(test)]
-pub fn public_list(hosts: &[Host], active: &str) -> serde_json::Value {
-    serde_json::json!({
-        "hosts": hosts.iter().map(|h| {
-            serde_json::json!({ "id": h.id, "name": h.name })
-        }).collect::<Vec<_>>(),
-        "active": active,
-    })
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -164,24 +161,18 @@ mod tests {
     fn default_falls_back_to_first() {
         let mut hosts = vec![
             Host {
-                backend: kmuxd::api::Backend::Tmux,
-                herdr_session: String::new(),
-                herdr_socket: String::new(),
-                tmux_socket: String::new(),
                 id: "a".into(),
                 name: String::new(),
                 target: "a@a".into(),
                 session: String::new(),
+                ..Host::default()
             },
             Host {
-                backend: kmuxd::api::Backend::Tmux,
-                herdr_session: String::new(),
-                herdr_socket: String::new(),
-                tmux_socket: String::new(),
                 id: "b".into(),
                 name: "B".into(),
                 target: "b@b".into(),
                 session: "work".into(),
+                ..Host::default()
             },
         ];
         let mut default = "missing".into();
@@ -193,27 +184,38 @@ mod tests {
     }
 
     #[test]
+    fn rex_server_cannot_be_an_option_or_contain_whitespace() {
+        let check = |server: &str| {
+            let mut hosts = vec![Host {
+                id: "mac".into(),
+                rex_server: server.into(),
+                ..Host::default()
+            }];
+            normalize(&mut hosts, &mut String::new(), "", "")
+        };
+        assert!(check("").is_ok());
+        assert!(check("unix:///run/user/1000/rex/server.sock").is_ok());
+        for bad in ["--help", "a b", "a\nb"] {
+            assert!(check(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn resolve_default_and_named() {
         let hosts = vec![
             Host {
-                backend: kmuxd::api::Backend::Tmux,
-                herdr_session: String::new(),
-                herdr_socket: String::new(),
-                tmux_socket: String::new(),
                 id: "outbox".into(),
                 name: "outbox".into(),
                 target: "q@outbox".into(),
                 session: "main".into(),
+                ..Host::default()
             },
             Host {
-                backend: kmuxd::api::Backend::Tmux,
-                herdr_session: String::new(),
-                herdr_socket: String::new(),
-                tmux_socket: String::new(),
                 id: "home".into(),
                 name: "home".into(),
                 target: "q@home".into(),
                 session: "main".into(),
+                ..Host::default()
             },
         ];
         assert_eq!(resolve(&hosts, "outbox", "").unwrap().id, "outbox");
@@ -238,14 +240,11 @@ mod tests {
     #[test]
     fn defaults_ssh_target_name_session_and_backend() {
         let mut hosts = vec![Host {
-            backend: kmuxd::api::Backend::Tmux,
-            herdr_session: String::new(),
-            herdr_socket: String::new(),
-            tmux_socket: String::new(),
             id: "outbox".into(),
             name: String::new(),
             target: String::new(),
             session: String::new(),
+            ..Host::default()
         }];
         let mut default = String::new();
         normalize(&mut hosts, &mut default, "", "").unwrap();
@@ -253,24 +252,5 @@ mod tests {
         assert_eq!(hosts[0].name, "outbox");
         assert_eq!(hosts[0].session, "main");
         assert_eq!(default, "outbox");
-    }
-
-    #[test]
-    fn public_list_omits_targets() {
-        let hosts = vec![Host {
-            backend: kmuxd::api::Backend::Tmux,
-            herdr_session: String::new(),
-            herdr_socket: String::new(),
-            tmux_socket: String::new(),
-            id: "outbox".into(),
-            name: "Outbox".into(),
-            target: "secret@host".into(),
-            session: "main".into(),
-        }];
-        let v = public_list(&hosts, "outbox");
-        let s = v.to_string();
-        assert!(s.contains("Outbox"));
-        assert!(!s.contains("secret@host"));
-        assert_eq!(v["active"], "outbox");
     }
 }

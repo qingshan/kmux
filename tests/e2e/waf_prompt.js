@@ -1,7 +1,7 @@
 /* Agent Prompt replies are explicit taps: y/n/1/2/3/Continue send text+Enter. */
 var assert = require("assert");
 var fs = require("fs");
-var vm = require("vm");
+var waf = require("./waf_page.js");
 
 var catalog = JSON.parse(fs.readFileSync("kpm/waf/prompt-rules.json", "utf8"));
 var ai = catalog.rules.filter(function (r) { return r.id === "ai"; })[0];
@@ -26,8 +26,7 @@ var context = {
         return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
     }
 };
-vm.createContext(context);
-vm.runInContext(fs.readFileSync("kpm/waf/script.js", "utf8"), context);
+waf.load(context);
 context.promptRulesFile = catalog;
 
 assert.equal(context.pickPromptRule({ cmd: "codex" }).id, "ai");

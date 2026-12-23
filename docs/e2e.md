@@ -14,14 +14,14 @@ with KmuxE2E() as test:
 
 `ProxyPage` provides `snapshot`, `type`, `press`, `select`, `text`, and retrying
 `expect`. `KindlePage` adds real device taps, key presses, typing, waits, and
-framebuffer screenshots. `LocalFixture` owns local proxy/tmux/Herdr cleanup;
+framebuffer screenshots. `LocalFixture` owns local proxy/tmux/Herdr/Rex cleanup;
 `KindleE2E` owns temporary device configuration and named remote fixtures.
 
 ## Commands
 
 ```sh
 just test  # Rust, proxy, and WAF tests
-just e2e   # real tmux + Herdr API scenarios; no Kindle capture
+just e2e   # real tmux + Herdr + Rex API scenarios; no Kindle capture
 just demo  # host tests, Kindle feature tour, and media rendering
 python3 tests/e2e/kmux_e2e.py --kindle-recovery  # device recovery checks only
 ```
@@ -33,10 +33,12 @@ not turn off Wi-Fi or type into the selected terminal. Temporary proxy URL and
 firewall changes are restored in `finally`; the firewall also has a device-local
 cleanup timer. Frames and their manifest go to `target/e2e/recovery/`.
 
-`just e2e` uses isolated tmux sockets and Herdr sessions. It covers inventory,
-Unicode and literal input, tabs, stale-input protection, scrollback, copy/search/
-yank, files, detach/reconnect, cross-host discovery, agents, and Herdr event
-recovery. Fixtures do not create split panes; existing panes are only listed or
+`just e2e` uses isolated tmux sockets, Herdr sessions, and a private Rex
+server. It covers inventory, Unicode and literal input, tabs, stale-input
+protection, scrollback, copy/search/yank, files, detach/reconnect, cross-host
+discovery, agents, and Herdr event recovery. `rex_backend.py` adds Rex sizing
+and hand-back, large captures, agent states, events, and server restarts.
+Fixtures do not create split panes; existing panes are only listed or
 selected.
 
 ## Demo recording
@@ -51,7 +53,8 @@ Pillow, tmux, and Herdr on the proxy host. The tour:
 - captures every checkpoint from the Kindle framebuffer.
 
 Raw frames and `frames.json` go to `target/demo/`. `tools/demo_build.py` renders
-the MP4, GIF, wide MP4, and poster under `dist/demo/`. `Artifacts` also supports
+the MP4, GIF, wide MP4, and poster under `dist/demo/`. Copy the GIF to
+`docs/kmux-demo.gif` to update the README. `Artifacts` also supports
 standalone screenshot manifests and MP4 output for smaller scenarios.
 
 The first on-device Send, idle battery, and wake observations are recorded in

@@ -6,8 +6,8 @@
   "description": "View and drive a remote tmux session from the Kindle",
   "version": [
     0,
-    6,
-    10
+    7,
+    5
   ],
   "dependencies": [],
   "supported_platforms": [

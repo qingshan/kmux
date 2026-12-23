@@ -19,7 +19,7 @@ toolchain:
 proxy:
     cargo build --release -p kmux-proxy
 
-# Exercise both backends through the same API using isolated servers.
+# Exercise every backend through the same API using isolated servers.
 e2e:
     cargo build -p kmux-proxy
     python3 tests/e2e/kmux_e2e.py

@@ -1,20 +1,24 @@
-"""Private SSH stdio transport for the Herdr socket and directory listings.
+"""Private SSH stdio transport for the Herdr socket.
 
-No pane commands are executed by the shell. Requests and replies are JSON lines.
-Python 3 is required on the configured machine; no helper installation is needed.
+Requests and replies are JSON lines; no shell runs pane commands. Python 3 is
+required on the configured machine; no helper installation is needed.
+
+argv: SOCKET, MODE ("events"/"metadata") and SESSION, the named server to start
+if it is not running ("" when the socket is managed elsewhere).
 """
 import json
 import os
+import select
 import shutil
 import socket
 import subprocess
 import sys
-import select
 import threading
 import time
 
 path = os.path.expanduser(sys.argv[1])
-start_session = sys.argv[3] if len(sys.argv) > 3 else ""
+mode = sys.argv[2]
+start_session = sys.argv[3]
 output_lock = threading.Lock()
 started = threading.Event()
 pane_lock = threading.Lock()
@@ -136,7 +140,7 @@ def subscribe():
 
 ensure_server()
 
-if len(sys.argv) > 2 and sys.argv[2] == "events":
+if mode == "events":
     threading.Thread(target=subscribe, daemon=True).start()
     # Subscribe before bootstrap; failure permits RPC/polling fallback.
     started.wait(6)
@@ -144,23 +148,13 @@ if len(sys.argv) > 2 and sys.argv[2] == "events":
 for line in sys.stdin:
     try:
         request = json.loads(line)
-        if request.get("method") == "kmux.files":
-            directory = request["params"]["path"]
-            if not os.path.isabs(directory):
-                raise ValueError("absolute directory required")
-            names = sorted(os.listdir(directory))
-            result = {"cwd": directory, "truncated": len(names) > 500,
-                      "files": [{"name": n, "dir": os.path.isdir(os.path.join(directory, n))}
-                                for n in names[:500]]}
-            reply = {"result": result}
-        else:
-            reply = rpc(request)
-            if request.get("method") == "session.snapshot" and "result" in reply:
-                result = reply["result"]
-                snapshot = result.get("snapshot", result)
-                with pane_lock:
-                    pane_ids = tuple(sorted(p["pane_id"] for p in snapshot.get("panes", [])
-                                            if p.get("pane_id")))
+        reply = rpc(request)
+        if request.get("method") == "session.snapshot" and "result" in reply:
+            result = reply["result"]
+            snapshot = result.get("snapshot", result)
+            with pane_lock:
+                pane_ids = tuple(sorted(p["pane_id"] for p in snapshot.get("panes", [])
+                                        if p.get("pane_id")))
         emit(reply)
     except Exception as error:
         emit({"error": {"message": str(error)}})

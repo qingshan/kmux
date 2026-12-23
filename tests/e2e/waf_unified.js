@@ -1,7 +1,6 @@
-/* Exercise WAF routing and labels using opaque IDs from both backends. */
+/* Exercise WAF routing and labels using opaque IDs from every backend. */
 var assert = require('assert');
-var fs = require('fs');
-var vm = require('vm');
+var waf = require('./waf_page.js');
 var elements = { 'window-tabs': { innerHTML: '' }, 'f-scroll-search': { value: 'needle' } };
 var sent = [];
 var context = {
@@ -11,9 +10,8 @@ var context = {
     esc: function (s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;'); },
     sendJsonCmd: function (service, op) { sent.push(op); return true; }
 };
-vm.createContext(context);
-vm.runInContext(fs.readFileSync('kpm/waf/script.js','utf8'), context);
-['tmux', 'herdr'].forEach(function (backend) {
+waf.load(context);
+['tmux', 'herdr', 'rex'].forEach(function (backend) {
     var session = backend === 'tmux' ? '$1' : 'w1';
     var tab = backend === 'tmux' ? '@2' : 'w1:t2';
     var pane = backend === 'tmux' ? '%3' : 'w1:p3';
@@ -95,7 +93,6 @@ var tickDelay;
 var lists = 0;
 context.Date = { now: function () { return clock; } };
 context.lastData = { configured: true, eventUpdates: true };
-context.lastInputAt = 0;
 context.fetchStatusJson = function () {};
 context.sendCmd = function (op) { if (op.op === 'list') { lists++; } };
 context.setTimeout = function (fn, ms) { nextTick = fn; tickDelay = ms; return 1; };

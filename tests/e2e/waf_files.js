@@ -1,7 +1,7 @@
 /* File picks load into compose, like snippets. Directories still navigate. */
 var assert = require("assert");
 var fs = require("fs");
-var vm = require("vm");
+var waf = require("./waf_page.js");
 
 var markup = fs.readFileSync("kpm/waf/index.html", "utf8");
 assert(/id="files-title"[^>]*>Choose file</.test(markup));
@@ -44,11 +44,9 @@ var context = {
         return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;");
     }
 };
-vm.createContext(context);
-vm.runInContext(fs.readFileSync("kpm/waf/script.js", "utf8"), context);
+waf.load(context);
 context.sendCmd = function (op) { sent.push(op); };
 context.holdVkb = function () {
-    context.kbWanted = true;
     elements["f-text"].focus();
 };
 function flush() { while (timers.length) { timers.shift()(); } }

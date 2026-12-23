@@ -31,6 +31,7 @@ import io
 import json
 import os
 import shlex
+import signal
 import subprocess
 import sys
 import time
@@ -59,11 +60,10 @@ COORDS = {
     # y=165 sits on the chip/tab, below the Kindle status bar (y<101) and
     # usually below the search-chrome hit target that otherwise swallows taps.
     "session_chip": (115, 165),
-    # By the tab-menu/new-tab beats the active fixture session has the
-    # shell/codex/agent tabs shown below; measure controls from that layout.
-    "tab_second": (447, 150),
-    "tab_new": (822, 150),
-    "tab_more": (870, 150),
+    # Measured with the api session's three tabs (api, logs, tests) showing.
+    "tab_second": (525, 150),
+    "tab_new": (727, 150),
+    "tab_more": (775, 150),
     "settings": (1155, 165),
     "exit": (1225, 165),
     "panel_scroll": (71, 933),
@@ -89,9 +89,6 @@ COORDS = {
     "menu_group_panes": (536, 314),
     "menu_group_agents": (724, 314),
     "menu_group_attention": (912, 314),
-    # Herdr's longer tab labels wrap the top bar by 69 px in this fixture.
-    "menu_close_herdr": (1170, 317),
-    "menu_group_agents_herdr": (724, 383),
     "menu_search": (400, 382),
     # Row centers, measured from device captures of this layout (85 px pitch).
     "rows": {
@@ -205,7 +202,13 @@ def fixture_tmux(host, socket):
     """Isolated tmux server: three sessions, tabs, and agent fixtures."""
     # Compose sends bracketed paste, so the visible command pane needs a shell
     # with readline support. Plain /bin/sh displays the paste delimiters.
-    tmux_server(host, socket, "api", "exec bash --noprofile --norc -i", window="api")
+    # It runs in a made-up project so the file picker never shows a real home.
+    directory = f"/tmp/{SESSION}"
+    project = directory + "/project"
+    ssh(host, f"mkdir -p {project}/src {project}/tests {project}/docs && "
+              f"touch {project}/README.md {project}/Cargo.toml {project}/justfile")
+    tmux_server(host, socket, "api", f"cd {project} && exec bash --noprofile --norc -i",
+                window="api")
     # No attached client exists when the isolated server is created; pin the
     # initial window explicitly so the demo cannot inherit host terminal size.
     tmux_cmd(host, socket, "resize-window", "-t", "api:api", "-x", "80", "-y", "24")
@@ -220,8 +223,6 @@ def fixture_tmux(host, socket):
     pane_text(host, socket, "infra:shell", "printf 'cluster: 3 nodes healthy\\n'")
     # Agent identity fixtures: harmless copies of sleep under agent names, as
     # tests/e2e/unified.py does. No coding agent is launched or prompted.
-    directory = f"/tmp/{SESSION}"
-    ssh(host, f"mkdir -p {directory}")
     for name in ("codex", "claude"):
         ssh(host, f"cp \"$(command -v sleep)\" {directory}/{name}")
     tmux_cmd(host, socket, "new-window", "-t", "build:", "-n", "codex", f"{directory}/codex 900")
@@ -258,7 +259,7 @@ def fixture_herdr(host, session):
         args.append(pane)
         herdr(session, *args)
     herdr(session, "pane", "run", main["pane_id"],
-          "cargo test -p kmux-proxy -- --nocapture")
+          "ls /usr/share | head -12")
     herdr(session, "pane", "run", web["pane_id"], "git status --short")
 
 
@@ -292,8 +293,11 @@ def quick_settings_visible(image):
 def application_error_visible(image):
     """Recognize Mesquite's centered 'Application Error' dialog by its frame."""
     gray = Image.open(io.BytesIO(image)).convert("L")
-    return any(dark_fraction(gray, (100, y, 1165, y + 1), 32) > 0.9
-               for y in range(575, 590))
+    top = any(dark_fraction(gray, (100, y, 1165, y + 1), 32) > 0.9
+              for y in range(575, 590))
+    # A popup row can have a border at that height; only the dialog has this side.
+    return top and any(dark_fraction(gray, (x, 620, x + 1, 1060), 32) > 0.9
+                       for x in range(100, 120))
 
 
 def waf_running(device):
@@ -313,8 +317,7 @@ def dismiss_system_ui(device):
     if quick_settings_visible(image):
         device.gesture(tap((632, 1215), pause=900))
         return True
-    if chrome_present(image):
-        return False
+    # Before chrome_present: the WAF stays visible around this dialog.
     if application_error_visible(image):
         # Mesquite puts CLOSE at the lower-right of its centered error dialog.
         device.gesture(tap((976, 997), pause=900))
@@ -332,13 +335,13 @@ def ensure_waf_foreground(device, attempts=6):
             dismiss_system_ui(device)
             time.sleep(1.5)
             continue
-        if chrome_present(image):
-            return
         if application_error_visible(image):
             print("Mesquite application-error dialog is open; closing it")
             dismiss_system_ui(device)
             time.sleep(1.5)
             continue
+        if chrome_present(image):
+            return
         if not waf_running(device):
             print("kmux is not running; launching it")
             launch_waf()
@@ -374,7 +377,7 @@ def install_snippets(device, fixture):
         {"label": "unit tests", "text": "cargo test -p kmux --lib"},
         {"label": "proxy build", "text": "cargo build --release -p kmux-proxy"},
         {"label": "follow logs", "text": "journalctl -u kmux-proxy -f"},
-        {"label": "package", "text": "just package 0.6.9"},
+        {"label": "package", "text": "just package"},
     ]}
     encoded = json.dumps(snippets, indent=2)
     for path in (SNIPPETS, PACKAGE_SNIPPETS):
@@ -457,6 +460,17 @@ def input_queue_visible(image):
     """The measured Input tab is dark only when its queue is selected."""
     gray = Image.open(io.BytesIO(image)).convert("L")
     return dark_fraction(gray, (828, 292, 996, 337)) > 0.6
+
+
+def tab_menu_visible(image):
+    """The tab menu's own button is inverted while the menu is open."""
+    gray = Image.open(io.BytesIO(image)).convert("L")
+    return dark_fraction(gray, (758, 132, 792, 168)) > 0.5
+
+
+def session_tab_count(state):
+    return sum(1 for line in state.get("windows", [])
+               if line.split()[1:2] == [state.get("session")])
 
 
 def compose_visible_frame(image):
@@ -551,8 +565,8 @@ def storyboard():
     """The demo, as ordered stops: what to drive, and what the frame must prove."""
     stops = [
         dict(label="01-title", kind="card", dwell=3600,
-             subtitle="a terminal for remote tmux on Kindle",
-             lines=["tmux and Herdr behind one API", "e-ink terminal, touch controls",
+             subtitle="your remote terminals on a Kindle",
+             lines=["tmux, Herdr and Rex behind one API", "e-ink terminal, touch controls",
                     "Kindle Oasis, kindlehf"],
              footer="captured on a real Kindle",
              headline="kmux",
@@ -578,9 +592,12 @@ def storyboard():
                                    device.wait("history",
                                                lambda s: len(s.get("scrollback", [])) >= 80),
                                    device.cmd({"op": "key", "key": "ScrollUp"}),
-                                   device.cmd({"op": "key", "key": "ScrollUp"})),
+                                   device.cmd({"op": "key", "key": "ScrollUp"}),
+                                   # The WAF must poll these before the tap, which
+                                   # moves one row from the position it shows.
+                                   time.sleep(5)),
              gesture=taps("panel_scroll") + taps("scroll_up"),
-             wait=lambda s: s.get("scrollOffset", 0) > 0,
+             wait=lambda s: s.get("scrollOffset", 0) > 24,
              detail="The Scroll panel freezes the view and shows how far back you are."),
         dict(label="05-search", caption="Search the scrollback", dwell=3000,
              # WAF state survives a relaunch on Mesquite; clear an earlier
@@ -655,10 +672,12 @@ def storyboard():
              + taps("menu_search") + type_text("codex"),
              detail="For example `@agents blocked` from anywhere in the switcher."),
         dict(label="17-tabs", caption="Tabs, and the tab menu", dwell=3000,
-             gesture=taps("menu_close") + taps("tab_second") + taps("tab_more"),
-             detail="Tabs are tmux windows and Herdr tabs; the menu switches panes."),
-        dict(label="18-newtab", caption="Open a tab; close it with ×", dwell=3000,
+             gesture=taps("menu_close") + tap("tab_second", 4000) + taps("tab_more"),
+             frame_check=tab_menu_visible,
+             detail="Tabs are tmux windows and Herdr tabs; the menu acts on the current one."),
+        dict(label="18-newtab", caption="Open a new tab", dwell=3000,
              gesture=taps("menu_close") + taps("tab_new"),
+             wait=lambda s: session_tab_count(s) == 4,
              after=populate_new_tab,
              detail="Creating and closing tabs never needs a tmux command."),
         dict(label="19-copy", caption="Copy mode: freeze, search, select", dwell=3000,
@@ -672,8 +691,8 @@ def storyboard():
         dict(label="22-badges", caption="Agent state updates live", dwell=3000,
              setup=lambda page: select_fixture_host(page, HERDR_MACHINE),
              wait=lambda s: s.get("activeHost") == HERDR_MACHINE and s.get("connected"),
-             gesture=taps("menu_close_herdr") + taps("session_chip")
-             + taps("menu_group_agents_herdr"),
+             gesture=taps("menu_close") + taps("session_chip")
+             + taps("menu_group_agents"),
              detail="Herdr events wake the views; other hosts refresh in the background."),
         dict(label="23-settings", caption="Settings: endpoint and token", dwell=3000,
              setup=lambda page: select_fixture_host(page, TMUX_MACHINE),
@@ -692,7 +711,7 @@ def storyboard():
              detail="A background connection error does not close your draft or settings."),
         dict(label="26-end", kind="card", dwell=3800,
              subtitle="kmux",
-             lines=["one API for tmux and Herdr", "session, tab, pane, agent navigation",
+             lines=["one app for tmux, Herdr and Rex", "session, tab, pane, agent navigation",
                     "copy mode, scrollback search, snippets"],
              footer="frames captured from a Kindle Oasis",
              headline="kmux",
@@ -821,6 +840,8 @@ def main():
     parser.add_argument("--calibrate-only", action="store_true",
                         help="measure popup geometry, then stop")
     args = parser.parse_args()
+    # Being stopped must still restore the proxy, Kindle, and fixtures.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit("stopped"))
 
     if args.list:
         for index, stop in enumerate(storyboard()):

@@ -23,6 +23,7 @@ pub enum Backend {
     #[default]
     Tmux,
     Herdr,
+    Rex,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -88,7 +89,7 @@ pub enum AgentState {
 pub struct Agent {
     pub name: String,
     pub state: AgentState,
-    /// "herdr" is backend-reported; "command" is identity-only detection.
+    /// "herdr" and "rex" are backend-reported; "command" is identity-only detection.
     pub source: String,
 }
 
@@ -105,7 +106,7 @@ pub struct Selection {
     pub pane: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Snapshot {
     pub version: u32,
     pub machine: String,

@@ -1,4 +1,4 @@
-//! Conversion between existing WAF commands/status and the unified proxy API.
+//! Conversion between WAF commands/status and the proxy API.
 use crate::{
     api::*,
     status::{HostInfo, Status},
@@ -65,8 +65,11 @@ pub fn action(op: &Value) -> Result<Action, String> {
     })
 }
 
-/// The HTTP API has typed inventories. Retain the WAF's existing row format
-/// locally during its migration; backend commands never cross this boundary.
+/// Merge a proxy snapshot into the status the WAF reads.
+///
+/// The API has typed inventories, while the WAF parses compact `S`, `W` and `P`
+/// rows. Fields only the Kindle knows (scroll position, clipboard history,
+/// drafts, saved places) carry over from `previous`.
 pub fn status(snapshot: Snapshot, previous: &Status) -> Status {
     let mut s = snapshot.terminal;
     s.ui_active = previous.ui_active;
@@ -278,7 +281,7 @@ mod tests {
             scroll_revision: 1234,
             ui_active: true,
             scroll_page: 40,
-            proxy_url: "https://kmux.qingshan.dev".into(),
+            proxy_url: "https://kmux.example.com".into(),
             saved_places: vec![crate::places::SavedPlace {
                 kind: "host".into(),
                 host: "host".into(),
@@ -311,7 +314,7 @@ mod tests {
             result.ui_active,
             "proxy snapshots must preserve local foreground state"
         );
-        assert_eq!(result.proxy_url, "https://kmux.qingshan.dev");
+        assert_eq!(result.proxy_url, "https://kmux.example.com");
         assert_eq!(result.saved_places, previous.saved_places);
     }
 
@@ -351,12 +354,7 @@ mod tests {
         let snapshot = Snapshot {
             version: VERSION,
             machine: "host".into(),
-            machines: vec![],
-            sessions: vec![],
-            tabs: vec![],
-            panes: vec![],
-            selection: Selection::default(),
-            terminal: Status::default(),
+            ..Snapshot::default()
         };
         let result = status(snapshot, &previous);
         assert_eq!(

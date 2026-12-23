@@ -2,6 +2,7 @@
  * focused module, but expose one executable test entry to CI and developers. */
 [
     "waf_startup.js",
+    "waf_wiring.js",
     "waf_snippets.js",
     "waf_prompt.js",
     "waf_files.js",

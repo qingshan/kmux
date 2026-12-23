@@ -1,7 +1,7 @@
 /* Group tabs filter navigation locally; selecting a row is the only action. */
 var assert = require('assert');
 var fs = require('fs');
-var vm = require('vm');
+var waf = require('./waf_page.js');
 var elements = {};
 var timers = [];
 var sent = [];
@@ -27,8 +27,7 @@ var context={document:doc,Date:Date,
     byId:function (id) { return elements[id] || null; },
     esc:function (s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;'); },
     setTimeout:function (fn) { timers.push(fn); return timers.length; },clearTimeout:function () {}};
-vm.createContext(context);
-vm.runInContext(fs.readFileSync('kpm/waf/script.js','utf8'),context);
+waf.load(context);
 context.clearMods=function () {};
 context.sendCmd=function (op) { sent.push(op); };
 context.pokeScreen=function () {};

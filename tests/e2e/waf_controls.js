@@ -1,7 +1,7 @@
 /* Exercise real compose handlers and scroll synchronization, using ES5 DOM stubs. */
 var assert = require('assert');
 var fs = require('fs');
-var vm = require('vm');
+var waf = require('./waf_page.js');
 var timers = [];
 var sent = [];
 var elements = {};
@@ -33,8 +33,7 @@ var context = { document: doc, Date: Date,
     setTimeout: function (fn, ms) { timers.push(fn); return timers.length; },
     clearTimeout: function () {}
 };
-vm.createContext(context);
-vm.runInContext(fs.readFileSync('kpm/waf/script.js', 'utf8'), context);
+waf.load(context);
 ['hideSnippetPop','hidePastePop','hideErrPop','closeWinMenu','closeActMenu']
     .forEach(function (name) { context[name] = function () {}; });
 context.showView = function () { context.holdVkb(); };
@@ -177,7 +176,7 @@ context.pendingRestore = null;
 context.switchPending = false;
 context.dragActive = false;
 context.viewOffset = 48;
-context.scrollAckUntil = Date.now() + 10000;
+context.awaitingScroll = true;
 context.syncDaemonScroll({scrollOffset:24,scrollRevision:100});
 assert.equal(context.viewOffset, 24);
 context.syncDaemonScroll({scrollOffset:0,scrollRevision:101});

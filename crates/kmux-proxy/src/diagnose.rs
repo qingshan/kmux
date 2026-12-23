@@ -3,9 +3,7 @@
 //! Diagnose never attaches to a pane or replaces the active backend: SSH and
 //! inventory probes run on their own connections, in parallel.
 use crate::{backend, config::Config, hosts::Host};
-use kmuxd::api::{
-    Backend, DiagnoseCheck, DiagnoseReport, HostDiagnose, Machine, Selection, Snapshot, VERSION,
-};
+use kmuxd::api::{Backend, DiagnoseCheck, DiagnoseReport, HostDiagnose, Snapshot, VERSION};
 use kmuxd::status::Status;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
@@ -15,19 +13,7 @@ pub fn snapshot(cfg: &Config) -> Snapshot {
     Snapshot {
         version: VERSION,
         machine: cfg.default_host.clone(),
-        machines: cfg
-            .hosts
-            .iter()
-            .map(|host| Machine {
-                id: host.id.clone(),
-                name: host.name.clone(),
-                backend: host.backend,
-            })
-            .collect(),
-        sessions: Vec::new(),
-        tabs: Vec::new(),
-        panes: Vec::new(),
-        selection: Selection::default(),
+        machines: cfg.machines(),
         terminal: Status {
             configured: true,
             connected: true,
@@ -35,10 +21,11 @@ pub fn snapshot(cfg: &Config) -> Snapshot {
             updated_at: kmuxd::now_epoch(),
             ..Status::default()
         },
+        ..Snapshot::default()
     }
 }
 
-pub fn run(cfg: &Config) -> DiagnoseReport {
+fn run(cfg: &Config) -> DiagnoseReport {
     let (tx, rx) = mpsc::channel();
     for host in &cfg.hosts {
         let cfg = cfg.clone();
@@ -150,27 +137,17 @@ fn probe_service(cfg: &Config, host: &Host) -> DiagnoseCheck {
     }
 }
 
-pub fn service_detail(backend: Backend, inventory: &backend::Inventory) -> String {
+fn service_detail(backend: Backend, inventory: &backend::Inventory) -> String {
     let names: Vec<&str> = inventory
         .sessions
         .iter()
         .map(|session| session.name.as_str())
         .collect();
-    let noun = match backend {
-        Backend::Herdr => {
-            if names.len() == 1 {
-                "workspace"
-            } else {
-                "workspaces"
-            }
-        }
-        Backend::Tmux => {
-            if names.len() == 1 {
-                "session"
-            } else {
-                "sessions"
-            }
-        }
+    let noun = match (backend, names.len()) {
+        (Backend::Herdr, 1) => "workspace",
+        (Backend::Herdr, _) => "workspaces",
+        (Backend::Tmux | Backend::Rex, 1) => "session",
+        (Backend::Tmux | Backend::Rex, _) => "sessions",
     };
     if names.is_empty() {
         format!("0 {noun}")
@@ -192,8 +169,8 @@ fn first_line(text: &str) -> String {
         .map(str::trim)
         .find(|line| !line.is_empty())
         .unwrap_or("unavailable");
-    if line.len() > 160 {
-        format!("{}…", &line[..157])
+    if line.chars().count() > 160 {
+        line.chars().take(157).chain(['…']).collect()
     } else {
         line.to_string()
     }
@@ -230,19 +207,29 @@ mod tests {
             service_detail(Backend::Herdr, &backend::Inventory::default()),
             "0 workspaces"
         );
+        assert_eq!(
+            service_detail(Backend::Rex, &inventory),
+            "2 sessions: api, build"
+        );
+    }
+
+    #[test]
+    fn long_errors_are_cut_between_characters() {
+        assert_eq!(first_line("\n  refused \nmore"), "refused");
+        assert_eq!(first_line(" \n"), "unavailable");
+        let cut = first_line(&"é".repeat(200));
+        assert_eq!(cut.chars().count(), 158);
+        assert!(cut.ends_with('…'));
     }
 
     #[test]
     fn local_targets_skip_ssh() {
         let check = probe_ssh(&Host {
-            backend: Backend::Tmux,
-            herdr_session: String::new(),
-            herdr_socket: String::new(),
-            tmux_socket: String::new(),
             id: "devbox".into(),
             name: "devbox".into(),
             target: "local:qingshan".into(),
             session: "main".into(),
+            ..Host::default()
         });
         assert!(check.ok);
         assert_eq!(check.detail, "local qingshan");

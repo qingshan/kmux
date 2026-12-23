@@ -5,24 +5,24 @@ reach your development machines, owns the SSH connections and backend clients,
 and exposes one small HTTP API to the Kindle.
 
 ```text
-Kindle kmuxd ── HTTPS ──> kmux-proxy ── SSH ──> tmux or Herdr
+Kindle kmuxd ── HTTPS ──> kmux-proxy ── SSH ──> tmux, Herdr, or Rex
 ```
 
-The Kindle never needs an SSH client, tmux installation, or Herdr installation.
+The Kindle never needs an SSH client, tmux, Herdr, or Rex installation.
 The proxy keeps the remote work running while the Kindle connects, disconnects,
 or changes machines.
 
 ## Backend model
 
-Each configured machine uses exactly one backend. kmux presents both backends
+Each configured machine uses exactly one backend. kmux presents every backend
 through the same navigation model:
 
-| kmux | tmux | Herdr |
-| --- | --- | --- |
-| Machine | SSH target | SSH target |
-| Session | tmux session | Workspace |
-| Tab | tmux window | Tab |
-| Pane | Existing pane | Existing pane |
+| kmux | tmux | Herdr | Rex |
+| --- | --- | --- | --- |
+| Machine | SSH target | SSH target | SSH target |
+| Session | tmux session | Workspace | Session |
+| Tab | tmux window | Tab | Window |
+| Pane | Existing pane | Existing pane | Existing terminal block |
 
 The proxy can discover sessions, tabs, panes, and agents on inactive machines
 without changing the active terminal. kmux can select existing panes, but does
@@ -47,13 +47,22 @@ the user whose SSH config and identities can reach every configured target.
 The proxy binds the host’s Tailscale IPv4 by default; set `bind` to override
 that address.
 
-## Configuration
+## Source layout
 
-Configuration loading and validation live in `src/config.rs`. `src/main.rs`
-owns startup and shares the loaded configuration across connection threads.
-`src/http.rs` owns HTTP framing, authentication, and API routing, while
-`src/pty.rs` owns terminal allocation and child process startup. Backend
-selection and actions remain in `src/unified.rs` and `src/backend.rs`.
+| File | Responsibility |
+| --- | --- |
+| `main.rs`, `config.rs`, `hosts.rs` | Startup, configuration, and the machine list |
+| `http.rs` | HTTP framing, authentication, and API routing |
+| `unified.rs` | The active link, selection, and actions |
+| `backend/mod.rs` | A backend connection: transport, replies, and inventory cache |
+| `backend/tmux.rs`, `herdr.rs`, `rex.rs` | Everything specific to one backend |
+| `pty.rs` | Sized terminals for tmux control mode and Herdr's client |
+| `copy.rs` | Copy mode over a frozen capture |
+| `events.rs`, `catalog.rs` | Change notifications and discovery on inactive machines |
+| `diagnose.rs` | Read-only health checks |
+| `*.py` | Helpers sent to the machine over SSH; nothing is installed there |
+
+## Configuration
 
 ```json
 {
@@ -71,6 +80,10 @@ selection and actions remain in `src/unified.rs` and `src/backend.rs`.
       "backend": "herdr",
       "target": "workstation",
       "herdrSession": "coding"
+    },
+    {
+      "id": "studio",
+      "backend": "rex"
     }
   ]
 }
@@ -78,7 +91,7 @@ selection and actions remain in `src/unified.rs` and `src/backend.rs`.
 
 `id` is the public machine identifier and, by default, the SSH target and
 display name. Set `target` when the SSH alias differs from the public ID. The
-default backend is tmux; set `backend` to `herdr` for a Herdr machine. A host’s
+default backend is tmux; set `backend` to `herdr` or `rex` for the others. A host’s
 `session` selects the initial tmux session. `defaultHost` selects the initial
 machine.
 
@@ -102,6 +115,17 @@ the default server. The proxy starts a missing named Herdr server and waits for
 its socket. An explicit `herdrSocket` is treated as externally managed and is
 not auto-started. Herdr and Python 3 must be installed on the target machine.
 Directory listings also require Python 3 on the target.
+
+Rex hosts use the login user's own server, starting it if needed. Set
+`rexServer` to an address accepted by `rex -S`, such as
+`unix:///run/rex/server.sock`, to use another one; kmux never starts that
+server. Rex and Python 3 must be installed on the target machine. Tested with
+Rex 1.0.1 on Linux.
+
+Selecting a Rex terminal takes it over at 80×24, so a desktop Rex client
+showing it also sees 80×24. Its own size returns when kmux selects another
+terminal, changes machine, or detaches. Agent badges use the status programs
+report to Rex; a reported error shows as needing input.
 
 Put the same `token` in kmux Settings. Keep this file private: it contains the
 shared authentication secret and the SSH target names.
@@ -144,6 +168,7 @@ file-list results. SSH targets, private keys, and the token are never returned.
   `cwd`.
 - `close_tab`, `next_tab`, and `detach` control the current connection.
 - `copy_enter`, `copy_key`, and `copy_search` operate on the frozen copy buffer.
+  In copy mode, `text` and `key` go to that buffer and never reach the pane.
 - `list_files` lists an absolute path or the selected pane’s working directory.
 - `diagnose` probes configured machines without changing the selected pane or
   leaving copy mode.
@@ -159,8 +184,7 @@ Errors use JSON and distinguish authentication (`401`), malformed requests
 ## tmux transport
 
 The proxy maintains a persistent `tmux -CC` control client. It uses control-mode
-commands for input, inventory, terminal snapshots, copy mode, file discovery,
-and tab navigation. The selected terminal pane is maintained at 80×24; the
+commands for input, inventory, terminal snapshots, and tab navigation. The selected terminal pane is maintained at 80×24; the
 proxy does not create or split panes.
 
 The tmux catalog is machine-scoped. Inactive discovery only lists sessions,
@@ -199,7 +223,7 @@ snapshot.
 
 ## Terminal behavior
 
-Both backends share the same client-side model:
+All backends share the same client-side model:
 
 - 80×24 selected terminal view.
 - Local scrollback and search.
@@ -208,18 +232,19 @@ Both backends share the same client-side model:
 - Dirty-row updates suitable for e-ink refresh behavior.
 
 The proxy preserves ANSI bold and inverse attributes. Terminal graphics are not
-supported. Herdr output is refreshed by timed captures; tmux uses control-mode
-polling and events from its persistent client.
+supported. Terminal output is refreshed by timed captures on every backend.
+Herdr and Rex also send events that wake the Kindle when their sessions, tabs,
+or panes change; tmux relies on polling alone.
 
 ## Test the proxy
 
 ```sh
 just test  # Rust, proxy, and WAF tests
-just e2e   # real isolated tmux + Herdr API scenarios
+just e2e   # real isolated tmux + Herdr + Rex API scenarios
 ```
 
 The shared test API lives in [`tests/e2e/kmux_e2e.py`](../../tests/e2e/kmux_e2e.py).
-It exercises both backends with isolated named fixtures, stale-input checks,
+It exercises every backend with isolated named fixtures, stale-input checks,
 cross-host discovery, agent metadata, copy/yank, files, detach/reconnect, and
 Herdr event recovery. The real Kindle advertising tour is documented in
 [`docs/e2e.md`](../../docs/e2e.md).

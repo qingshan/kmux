@@ -26,6 +26,20 @@ pub(crate) struct Config {
     pub(crate) hosts: Vec<hosts::Host>,
 }
 
+impl Config {
+    /// The machine list clients may see: never SSH targets or the token.
+    pub(crate) fn machines(&self) -> Vec<kmuxd::api::Machine> {
+        self.hosts
+            .iter()
+            .map(|host| kmuxd::api::Machine {
+                id: host.id.clone(),
+                name: host.name.clone(),
+                backend: host.backend,
+            })
+            .collect()
+    }
+}
+
 fn default_port() -> u16 {
     8766
 }
@@ -85,7 +99,8 @@ mod tests {
     fn named_hosts_keep_backend_settings_and_choose_valid_default() {
         let cfg = parse(
             r#"{"token":"fixture","defaultHost":"removed","hosts":[
-            {"id":"work","backend":"herdr","herdrSession":"coding"}
+            {"id":"work","backend":"herdr","herdrSession":"coding"},
+            {"id":"mac","backend":"rex","rexServer":"studio"}
         ]}"#,
         )
         .unwrap();
@@ -93,6 +108,19 @@ mod tests {
         assert_eq!(cfg.hosts[0].target, "work");
         assert_eq!(cfg.hosts[0].backend, kmuxd::api::Backend::Herdr);
         assert_eq!(cfg.hosts[0].herdr_session, "coding");
+        assert_eq!(cfg.hosts[1].backend, kmuxd::api::Backend::Rex);
+        assert_eq!(cfg.hosts[1].rex_server, "studio");
+    }
+
+    #[test]
+    fn public_machines_omit_targets() {
+        let cfg = parse(
+            r#"{"token":"fixture","hosts":[{"id":"box","name":"Box","target":"secret@host"}]}"#,
+        )
+        .unwrap();
+        let public = serde_json::to_string(&cfg.machines()).unwrap();
+        assert!(public.contains("Box"));
+        assert!(!public.contains("secret@host"));
     }
 
     #[test]

@@ -2,18 +2,15 @@
  * not run; this exposes the JSON parser without requiring a modern browser. */
 var assert = require("assert");
 var fs = require("fs");
-var vm = require("vm");
+var waf = require("./waf_page.js");
 
-var source = fs.readFileSync("kpm/waf/script.js", "utf8") + "\n" +
-    fs.readFileSync("kpm/waf/snippet-overlay.js", "utf8");
 var context = {
     document: { addEventListener: function () {} },
     setTimeout: function () { return 0; },
     clearTimeout: function () {},
     Date: Date
 };
-vm.createContext(context);
-vm.runInContext(source, context);
+waf.load(context);
 
 function parsed(value) {
     return JSON.parse(JSON.stringify(context.parseQuickSnippets(value)));

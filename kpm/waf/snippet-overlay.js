@@ -1,6 +1,8 @@
 /* Quick snippets overlay. Kept as a classic ES5 script because Mesquite's
  * WebKit has no module support; it shares the WAF's existing global helpers. */
 
+var quickSnippets = [];
+
 /* Packaged snippets are independent from runtime clipboard history. Invalid
  * records are ignored so a hand-edited JSON file cannot break the terminal. */
 function parseQuickSnippets(data) {

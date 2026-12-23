@@ -1,7 +1,6 @@
 /* Agent awareness uses real WAF rendering and routing, without remote input. */
 var assert = require('assert');
-var fs = require('fs');
-var vm = require('vm');
+var waf = require('./waf_page.js');
 var elements = { 'window-tabs': { innerHTML: '' }, 'menu-list': { innerHTML: '' },
     'f-menu-search': { value: '' } };
 var sent = [];
@@ -12,12 +11,11 @@ var context = {
     esc: function (s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'); },
     sendJsonCmd: function (service, op) { sent.push(op); return true; }
 };
-vm.createContext(context);
-vm.runInContext(fs.readFileSync('kpm/waf/script.js', 'utf8'), context);
+waf.load(context);
 context.beginPaneSwitch = function () {};
 context.closeWinMenu = function () {};
 context.showView = function (view) { assert.equal(view, 'view'); };
-['tmux', 'herdr'].forEach(function (backend) {
+['tmux', 'herdr', 'rex'].forEach(function (backend) {
     var session = backend === 'tmux' ? '$1' : 'w1';
     var tab = backend === 'tmux' ? '@2' : 'w1:t2';
     var pane = backend === 'tmux' ? '%3' : 'w1:p3';
@@ -34,10 +32,12 @@ context.showView = function (view) { assert.equal(view, 'view'); };
     context.lastData = data;
     context.menuGroup = 'sessions';
     context.renderTabs(data);
-    assert(elements['window-tabs'].innerHTML.includes(backend === 'tmux' ? '[Unknown]' : '[Needs input]'));
+    assert(elements['window-tabs'].innerHTML.includes('Shell'));
+    assert(!elements['window-tabs'].innerHTML.includes('agent-badge'), 'tabs show names only');
     elements['f-menu-search'].value = '';
     context.renderWindowMenu(data);
     assert(!elements['menu-list'].innerHTML.includes('Review &lt;agent>'), 'sessions do not mix in agents');
+    assert(elements['menu-list'].innerHTML.includes(backend === 'tmux' ? '[Unknown]' : '[Needs input]'));
     assert(context.menuRows.some(function (row) { return row.kind === 'session' && row.agents === summary; }));
     elements['f-menu-search'].value = '@agents review';
     context.renderWindowMenu(data);
@@ -57,12 +57,12 @@ context.showView = function (view) { assert.equal(view, 'view'); };
     context.jumpToAgent('stale-host', session, tab, pane);
     assert.equal(sent.length, count, 'stale host must not select a same-ID pane');
     summary.state = 'working';
-    context.renderTabs(data);
-    assert(elements['window-tabs'].innerHTML.includes('[Working]'));
+    context.menuGroup = 'sessions';
+    elements['f-menu-search'].value = '';
+    context.renderWindowMenu(data);
+    assert(elements['menu-list'].innerHTML.includes('[Working]'));
     data.agentPanes = [];
     data.tabAgents = {};
-    context.renderTabs(data);
-    assert(!elements['window-tabs'].innerHTML.includes('agent-badge'));
     elements['f-menu-search'].value = '@agents ';
     context.renderWindowMenu(data);
     assert.equal(elements['menu-list'].innerHTML,'','empty agent groups render no status message');

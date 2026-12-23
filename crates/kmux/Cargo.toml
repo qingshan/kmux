@@ -1,9 +1,9 @@
 [package]
 name = "kmux"
-version = "0.6.10"
+version = "0.7.5"
 edition.workspace = true
 license.workspace = true
-description = "tmux control-mode terminal daemon (LIPC service dev.qingshan.kmuxd) for the kmux Kindle package"
+description = "Kindle terminal daemon (LIPC service dev.qingshan.kmuxd) for the kmux package"
 build = "build.rs"
 
 [lib]

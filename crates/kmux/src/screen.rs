@@ -2,11 +2,9 @@
 //! crate). Host-testable: feed it a byte stream and inspect the resulting
 //! screen.
 //!
-//! v1 rendering scope: character cells with bold/inverse attributes (e-ink
-//! friendly); colors are parsed but flattened to grayscale (fg/bg stored,
-//! rendering optional later). Cursor, erase, scrolling, tab stops, alternate
-//! screen, saved cursor, and a scrollback buffer (most recent lines) are
-//! supported — enough for vim/less/htop over a control-mode tmux session.
+//! Only bold and inverse are rendered, to suit e-ink; colors are parsed and
+//! flattened to a grayscale hint. kmux-proxy loads each backend capture as a
+//! whole screen plus scrollback, so this is not fed a live output stream.
 
 use vte::{Params, Parser, Perform};
 
@@ -31,9 +29,8 @@ impl Cell {
     }
 }
 
-/// Copy-mode selection in capture-dump rows (`y` is dump-relative, 0 =
-/// first captured line). `capture-pane` of history has no mode-style, so
-/// the overlay paints this as inverse.
+/// Copy-mode selection, painted as inverse cells. `y` counts from the first
+/// line of the frozen copy buffer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CopySelection {
     pub rect: bool,
@@ -41,31 +38,6 @@ pub struct CopySelection {
     pub y0: isize,
     pub x1: usize,
     pub y1: isize,
-}
-
-impl CopySelection {
-    /// `y` from tmux is backing-grid absolute (`hsize + cy - oy`).
-    pub fn from_backing(
-        rect: bool,
-        x0: usize,
-        y0: usize,
-        x1: usize,
-        y1: usize,
-        hist: usize,
-        oy: usize,
-    ) -> Self {
-        Self {
-            rect,
-            x0,
-            y0: abs_to_dump_y(y0, hist, oy),
-            x1,
-            y1: abs_to_dump_y(y1, hist, oy),
-        }
-    }
-}
-
-fn abs_to_dump_y(abs_y: usize, hist: usize, oy: usize) -> isize {
-    abs_y as isize + oy as isize - hist as isize
 }
 
 pub struct Screen {
@@ -91,9 +63,8 @@ pub struct Screen {
     cur_inverse: bool,
     cur_fg: u8,
     cur_bg: u8,
-    /// Kept across `feed` calls so a UTF-8 scalar split between tmux
-    /// `%output` chunks (e.g. box-drawing `─` = e2 94 80) is completed
-    /// instead of turning into U+FFFD replacement characters.
+    /// Kept across `feed` calls so a UTF-8 scalar split between chunks is
+    /// completed instead of turning into U+FFFD replacement characters.
     parser: Parser,
 }
 
@@ -244,12 +215,10 @@ impl Screen {
         self.wrap_pending = false;
     }
 
-    /// Load a copy-mode overlay dump (`capture-pane -M`).
+    /// Show the part of a frozen copy buffer around its cursor.
     ///
-    /// Extra lines are more pane rows (a desktop client is often 183x50),
-    /// not scrollback. Keep `cursor_y` visible in this model's `rows_count`
-    /// so arrow keys slide the 24-row Kindle view instead of sitting on
-    /// the last 24 of a 50-row dump.
+    /// The buffer is usually taller than the screen. Keep `cursor_y` visible so
+    /// moving it slides the 24-row view, and leave local scrollback empty.
     pub fn load_mode_snapshot(
         &mut self,
         text: &str,
@@ -304,8 +273,8 @@ impl Screen {
                 if dy < ymin || dy > ymax {
                     continue;
                 }
-                for x in xmin..=xmax_s {
-                    self.rows[y][x].inverse = true;
+                for cell in &mut self.rows[y][xmin..=xmax_s] {
+                    cell.inverse = true;
                 }
             }
             return;
@@ -325,39 +294,10 @@ impl Screen {
             if from > to {
                 continue;
             }
-            for x in from..=to {
-                self.rows[y][x].inverse = true;
+            for cell in &mut self.rows[y][from..=to] {
+                cell.inverse = true;
             }
         }
-    }
-
-    /// Line count of a `capture-pane -M` dump (trailing newline ignored).
-    pub fn mode_dump_line_count(text: &str) -> usize {
-        let mut n = text.split('\n').count();
-        if text.ends_with('\n') {
-            n = n.saturating_sub(1);
-        }
-        n
-    }
-
-    /// Place the cursor on the first inverse cell (copy-mode highlight).
-    pub fn cursor_from_inverse(&mut self) {
-        for y in 0..self.rows_count {
-            for x in 0..self.cols {
-                if self.rows[y][x].inverse {
-                    self.cursor_x = x;
-                    self.cursor_y = y;
-                    return;
-                }
-            }
-        }
-    }
-
-    /// True when a capture-pane dump has no printable cells (a brand-new
-    /// window, captured before the shell prints its prompt). Applying that
-    /// dump would wipe live `%output` that already drew the prompt.
-    pub fn snapshot_is_blank(text: &str) -> bool {
-        text.lines().all(line_is_visually_blank)
     }
 
     /// Render the screen as (text, attrs) rows for status.json. attrs is a
@@ -402,10 +342,16 @@ fn visible_text(s: &str) -> String {
             match b[i] {
                 b'[' => {
                     i += 1;
+                    let start = i;
                     while i < b.len() && !(b[i] >= b'@' && b[i] <= b'~') {
                         i += 1;
                     }
                     if i < b.len() {
+                        // Rex writes gaps as cursor-forward (CUF), not spaces.
+                        if b[i] == b'C' {
+                            let count = s[start..i].parse().unwrap_or(1).clamp(1, 1000);
+                            out.extend(std::iter::repeat_n(' ', count));
+                        }
                         i += 1;
                     }
                 }
@@ -485,10 +431,8 @@ impl Perform for Screen {
                 row[self.cursor_x] = cell;
                 self.cursor_x += 1;
             }
-            if self.cursor_x >= self.cols {
-                if !self.clip_wrap {
-                    self.wrap_pending = true;
-                }
+            if self.cursor_x >= self.cols && !self.clip_wrap {
+                self.wrap_pending = true;
             }
         }
     }
@@ -771,56 +715,12 @@ impl Screen {
     }
 }
 
-/// Offset is rows-from-live (0 = the live screen). A scrolled view stays
-/// on the same history lines when new output is pushed; live stays live.
-///
-/// A wipe (`new_len == 0`, switch/create/close recapture) keeps the offset
-/// so the following snapshot does not snap to live. Growth from an empty
-/// buffer is a replacement dump, not new output, so it does not add to the
-/// offset. Other shrinks clamp to the new length.
-pub fn pin_scroll_offset(offset: usize, old_len: usize, new_len: usize) -> usize {
-    if new_len == 0 {
-        return offset;
-    }
-    let mut off = offset;
-    if off > 0 && old_len > 0 && new_len > old_len {
-        off += new_len - old_len;
-    }
-    off.min(new_len)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn blank_screen(cols: usize, rows: usize) -> Screen {
         Screen::new(cols, rows)
-    }
-
-    #[test]
-    fn pin_scroll_offset_keeps_live_at_zero() {
-        assert_eq!(pin_scroll_offset(0, 10, 20), 0);
-    }
-
-    #[test]
-    fn pin_scroll_offset_grows_with_new_history() {
-        assert_eq!(pin_scroll_offset(24, 50, 60), 34);
-    }
-
-    #[test]
-    fn pin_scroll_offset_clamps_when_history_shrinks() {
-        assert_eq!(pin_scroll_offset(40, 50, 10), 10);
-    }
-
-    #[test]
-    fn pin_scroll_offset_keeps_offset_across_wipe() {
-        assert_eq!(pin_scroll_offset(24, 50, 0), 24);
-        assert_eq!(pin_scroll_offset(24, 0, 80), 24);
-    }
-
-    #[test]
-    fn pin_scroll_offset_unchanged_when_length_holds() {
-        assert_eq!(pin_scroll_offset(24, 500, 500), 24);
     }
 
     #[test]
@@ -961,12 +861,6 @@ mod tests {
     }
 
     #[test]
-    fn copy_selection_from_backing_is_dump_relative() {
-        let s = CopySelection::from_backing(false, 3, 95, 8, 97, 100, 10);
-        assert_eq!((s.x0, s.y0, s.x1, s.y1), (3, 5, 8, 7));
-    }
-
-    #[test]
     fn load_mode_snapshot_paints_stream_selection() {
         let dump: String = (0..4).map(|_| "xxxxxxxx\n".to_string()).collect();
         let mut s = blank_screen(8, 4);
@@ -1034,24 +928,6 @@ mod tests {
     }
 
     #[test]
-    fn cursor_from_inverse_finds_first_sgr7_cell() {
-        let mut s = blank_screen(8, 4);
-        s.load_snapshot("aaaa\nbb\x1b[7mX\x1b[0mcc\n\n");
-        s.cursor_from_inverse();
-        assert_eq!((s.cursor_x, s.cursor_y), (2, 1));
-    }
-
-    #[test]
-    fn snapshot_is_blank_ignores_newlines() {
-        assert!(Screen::snapshot_is_blank("\n\n\n\n"));
-        assert!(Screen::snapshot_is_blank("   \n  \n"));
-        assert!(Screen::snapshot_is_blank(""));
-        assert!(!Screen::snapshot_is_blank("prompt\n\n\n"));
-        assert!(!Screen::snapshot_is_blank("\n\x1b[1mhi"));
-        assert!(Screen::snapshot_is_blank("\n\x1b[0m\n\x1b[?2004h\n"));
-    }
-
-    #[test]
     fn load_snapshot_tall_pane_keeps_prompt_at_top() {
         // Kindle model is 80x24; the desktop tmux client sizes new windows
         // to 183x50. A 50-row dump of a fresh shell is the prompt plus
@@ -1089,6 +965,13 @@ mod tests {
     }
 
     #[test]
+    fn scrollback_keeps_cursor_forward_gaps() {
+        let mut s = blank_screen(16, 1);
+        s.load_snapshot("a\x1b[3Cb\x1b[Cc\nlive");
+        assert_eq!(s.scrollback[0], "a   b c");
+    }
+
+    #[test]
     fn load_snapshot_history_prompt_stays_off_the_live_view() {
         // capture-pane -S -N on a 4-row pane: a previous prompt in history,
         // then the live rows (blank, prompt, glyph, blank). Stripping
@@ -1112,9 +995,8 @@ mod tests {
 
     #[test]
     fn utf8_scalar_split_across_feeds_is_one_char() {
-        // Grok's prompt footer is a run of U+2500 `─` (e2 94 80). tmux
-        // %output can split that sequence across chunks; a fresh Parser
-        // per feed turned one dash into two U+FFFD cells.
+        // A fresh Parser per feed turned one split `─` (e2 94 80) into two
+        // U+FFFD cells.
         let mut s = blank_screen(10, 1);
         s.feed(&[0xe2, 0x94]);
         s.feed(&[0x80]);

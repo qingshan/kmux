@@ -2,6 +2,7 @@
 var assert = require('assert');
 var fs = require('fs');
 var vm = require('vm');
+var waf = require('./waf_page.js');
 var ready;
 var ongo;
 var appmgr = {};
@@ -17,7 +18,7 @@ var context = {
 };
 vm.createContext(context);
 vm.runInContext(fs.readFileSync('common/waf-base.js', 'utf8'), context);
-vm.runInContext(fs.readFileSync('kpm/waf/script.js', 'utf8'), context);
+waf.load(context);
 var painted = {};
 context.paintFullGrid = function () { throw painted; };
 assert.throws(function () { ready(); }, function (error) { return error === painted; },

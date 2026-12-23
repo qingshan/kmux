@@ -1,7 +1,7 @@
 /*
  * Shared ES5 helpers for qingshan Mesquite WAFs.
  *
- * Loaded before each package's script.js. No modules, no fetch, no
+ * Loaded before each package's own scripts. No modules, no fetch, no
  * const/let/arrows. Mesquite's WebKit is WebKitGTK 1.0.7.2.
  */
 

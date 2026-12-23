@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the same public contract against isolated real tmux and Herdr servers."""
+"""Exercise the same public contract against isolated real tmux, Herdr and Rex servers."""
 import json
 import os
 from pathlib import Path
@@ -12,6 +12,8 @@ import time
 import urllib.request
 import urllib.error
 
+from rex_lib import RexServer
+
 ROOT = Path(__file__).resolve().parents[2]
 
 def main():
@@ -21,11 +23,13 @@ def main():
         sock.bind(('127.0.0.1', 0))
         port = sock.getsockname()[1]
     with tempfile.TemporaryDirectory(prefix='kmux-unified-') as directory:
+        rex = RexServer(directory)
         cfg = Path(directory) / 'proxy.json'
         cfg.write_text(json.dumps({'bind':'127.0.0.1','port':port,'token':'fixture',
             'defaultHost':'tmux','hosts':[
                 {'id':'tmux','target':'local:'+user,'session':'main','tmuxSocket':name},
                 {'id':'herdr','target':'local:'+user,'backend':'herdr','herdrSession':name},
+                rex.host('rex'),
                 {'id':'herdr-autostart','target':'local:'+user,'backend':'herdr','herdrSession':name+'-auto'},
                 {'id':'empty','target':'local:'+user,'session':'must-not-create','tmuxSocket':name+'-empty'},
                 {'id':'offline','target':'local:'+user,'backend':'herdr','herdrSocket':'/tmp/'+name+'-missing.sock'}]}))
@@ -48,12 +52,12 @@ def main():
             raise AssertionError('snapshot condition timed out: '+machine+' panes='+repr(snap['panes']))
         try:
             time.sleep(1)
-            for machine in ['tmux','herdr']:
+            for machine in ['tmux','herdr','rex']:
                 snap=call(machine,{'op':'snapshot'})
                 if not snap['sessions']:
                     snap=call(machine,{'op':'create_session','name':'test space'})
                 assert snap['sessions'] and snap['tabs'] and snap['panes'], snap
-                assert snap['terminal']['eventUpdates'] == (machine == 'herdr')
+                assert snap['terminal']['eventUpdates'] == (machine != 'tmux')
                 if machine == 'tmux':
                     def tmux_wh(target):
                         return subprocess.check_output(['tmux','-L',name,'display-message','-p','-t',
@@ -132,17 +136,18 @@ def main():
             call('tmux',{'op':'copy_enter'})
             def catalog_ready(s):
                 c={g['machine']:g for g in s['terminal']['sessionCatalog']}
-                return (len(c)==5 and all(not g['loading'] for g in c.values())
-                        and c['herdr']['sessions'] and not c['herdr-autostart']['unavailable']
+                return (len(c)==6 and all(not g['loading'] for g in c.values())
+                        and c['herdr']['sessions'] and c['rex']['sessions'] and not c['herdr-autostart']['unavailable']
                         and c['offline']['unavailable'])
             snap=wait('tmux',catalog_ready,timeout=35)
             assert snap['selection']==original and snap['terminal']['copyMode']
             report=call('tmux',{'op':'diagnose'})['terminal']['diagnose']
             assert report['proxy']['ok'] and not report.get('running')
             by_id={h['id']:h for h in report['hosts']}
-            assert set(by_id)=={'tmux','herdr','herdr-autostart','empty','offline'}
+            assert set(by_id)=={'tmux','herdr','rex','herdr-autostart','empty','offline'}
             assert by_id['tmux']['ok'] and by_id['tmux']['ssh']['ok'] and 'session' in by_id['tmux']['service']['detail']
             assert by_id['herdr']['ok'] and 'workspace' in by_id['herdr']['service']['detail']
+            assert by_id['rex']['ok'] and 'session' in by_id['rex']['service']['detail']
             assert by_id['empty']['ssh']['ok'] and not by_id['offline']['ok']
             snap=call('tmux',{'op':'snapshot'})
             assert snap['selection']==original and snap['terminal']['copyMode'], 'diagnose must not leave copy mode'
@@ -241,5 +246,6 @@ def main():
             subprocess.run(['herdr','session','stop',name+'-auto'],check=False,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             herdr.terminate()
             herdr.wait(timeout=10)
+            rex.stop()
 
 if __name__=='__main__': main()

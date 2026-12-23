@@ -144,6 +144,14 @@ def main():
             # Bootstrap causes a second subscription containing explicit pane IDs.
             until(lambda s:server.count('events.subscribe') >= 2)
             # Quiet terminal refreshes read output, but do not re-fetch inventory.
+            # The proxy re-reads it once when that subscription is confirmed, which
+            # can be after the request is counted, so let the count settle first.
+            def settled(_):
+                before=server.count('session.snapshot')
+                time.sleep(.3)
+                action()
+                return server.count('session.snapshot')==before
+            until(settled)
             count=server.count('session.snapshot')
             for _ in range(8):
                 snapshot=action()

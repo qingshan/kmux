@@ -1,4 +1,4 @@
-//! A frozen copy buffer gives both backends identical selection semantics.
+//! Copy mode over a frozen capture, so every backend selects text the same way.
 use kmuxd::screen::{CopySelection, Screen};
 
 pub struct CopyView {

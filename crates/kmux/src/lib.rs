@@ -1,9 +1,11 @@
 //! Pure logic for the kmuxd terminal daemon (kmux Kindle package).
 //!
 //! The daemon sends backend-neutral actions to kmux-proxy and publishes
-//! snapshots to the WAF through status.json. The library contains the API,
-//! curl transport, configuration, status mapping, and terminal helpers; the
-//! Kindle-only LIPC service and workers live under `src/bin/daemon/`.
+//! snapshots to the WAF through status.json. This library holds everything
+//! that can be tested on a host: the API types, curl transport, configuration,
+//! and status mapping. The Kindle-only LIPC service and workers live under
+//! `src/bin/daemon/`. kmux-proxy also links this crate for the API types, the
+//! terminal model, and tmux key names.
 
 use std::ffi::{c_char, c_int, c_void};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -14,13 +16,12 @@ pub mod buttons;
 pub mod client;
 pub mod compose;
 pub mod config;
-pub mod control;
 pub mod places;
 pub mod proxy;
 pub mod screen;
 pub mod status;
+pub(crate) mod storage;
 pub mod tmux_keys;
-pub mod watch;
 
 /// The WAF keeps a compact, session-scoped list of clipboard and compose
 /// entries in status.json.  Keeping this logic here makes its limits and
@@ -67,50 +68,6 @@ pub fn remember_clipboard(history: &mut Vec<String>, text: String) {
     history.truncate(CLIPBOARD_HISTORY_LIMIT);
 }
 
-#[cfg(test)]
-mod clipboard_tests {
-    use super::*;
-
-    #[test]
-    fn clipboard_normalization_drops_one_trailing_newline() {
-        assert_eq!(normalize_clipboard_text("hello\n"), Some("hello".into()));
-        assert_eq!(normalize_clipboard_text("\n"), None);
-    }
-
-    #[test]
-    fn clipboard_normalization_keeps_utf8_valid_at_limit() {
-        let text = format!("{}€", "x".repeat(CLIPBOARD_TEXT_LIMIT - 1));
-        let normalized = normalize_clipboard_text(&text).unwrap();
-        assert_eq!(normalized.len(), CLIPBOARD_TEXT_LIMIT - 1);
-        assert!(normalized.is_char_boundary(normalized.len()));
-    }
-
-    #[test]
-    fn clipboard_history_promotes_duplicates_and_evicts_lru() {
-        let mut history: Vec<String> = (0..CLIPBOARD_HISTORY_LIMIT)
-            .map(|n| format!("item-{n}"))
-            .collect();
-        remember_clipboard(&mut history, "item-5".into());
-        assert_eq!(history[0], "item-5");
-        assert_eq!(history.len(), CLIPBOARD_HISTORY_LIMIT);
-        remember_clipboard(&mut history, "new".into());
-        assert_eq!(history[0], "new");
-        assert_eq!(history.len(), CLIPBOARD_HISTORY_LIMIT);
-        assert!(!history.iter().any(|item| item == "item-11"));
-    }
-
-    #[test]
-    fn bracketed_paste_wraps_once() {
-        assert_eq!(bracketed_paste_text(""), "");
-        assert_eq!(
-            bracketed_paste_text("printf '\\e[8;24;80t'"),
-            "\x1b[200~printf '\\e[8;24;80t'\x1b[201~"
-        );
-        let already = bracketed_paste_text("x");
-        assert_eq!(bracketed_paste_text(&already), already);
-    }
-}
-
 /// Current time as unix epoch seconds.
 pub fn now_epoch() -> u64 {
     SystemTime::now()
@@ -118,8 +75,6 @@ pub fn now_epoch() -> u64 {
         .map(|d| d.as_secs())
         .unwrap_or(0)
 }
-
-// --- vendored from tsctl's lib.rs (see the other dev.qingshan daemons) ----
 
 // LIPCcode values (from lipc.h)
 pub const LIPC_OK: c_int = 0;
@@ -169,4 +124,48 @@ pub unsafe fn read_string_prop(value: *mut c_void) -> Option<String> {
             .to_string_lossy()
             .into_owned(),
     )
+}
+
+#[cfg(test)]
+mod clipboard_tests {
+    use super::*;
+
+    #[test]
+    fn clipboard_normalization_drops_one_trailing_newline() {
+        assert_eq!(normalize_clipboard_text("hello\n"), Some("hello".into()));
+        assert_eq!(normalize_clipboard_text("\n"), None);
+    }
+
+    #[test]
+    fn clipboard_normalization_keeps_utf8_valid_at_limit() {
+        let text = format!("{}€", "x".repeat(CLIPBOARD_TEXT_LIMIT - 1));
+        let normalized = normalize_clipboard_text(&text).unwrap();
+        assert_eq!(normalized.len(), CLIPBOARD_TEXT_LIMIT - 1);
+        assert!(normalized.is_char_boundary(normalized.len()));
+    }
+
+    #[test]
+    fn clipboard_history_promotes_duplicates_and_evicts_lru() {
+        let mut history: Vec<String> = (0..CLIPBOARD_HISTORY_LIMIT)
+            .map(|n| format!("item-{n}"))
+            .collect();
+        remember_clipboard(&mut history, "item-5".into());
+        assert_eq!(history[0], "item-5");
+        assert_eq!(history.len(), CLIPBOARD_HISTORY_LIMIT);
+        remember_clipboard(&mut history, "new".into());
+        assert_eq!(history[0], "new");
+        assert_eq!(history.len(), CLIPBOARD_HISTORY_LIMIT);
+        assert!(!history.iter().any(|item| item == "item-11"));
+    }
+
+    #[test]
+    fn bracketed_paste_wraps_once() {
+        assert_eq!(bracketed_paste_text(""), "");
+        assert_eq!(
+            bracketed_paste_text("printf '\\e[8;24;80t'"),
+            "\x1b[200~printf '\\e[8;24;80t'\x1b[201~"
+        );
+        let already = bracketed_paste_text("x");
+        assert_eq!(bracketed_paste_text(&already), already);
+    }
 }

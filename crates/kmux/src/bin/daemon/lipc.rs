@@ -83,11 +83,7 @@ extern "C" fn cmd_setter(
     };
     *last_cmd() = Some(cmd.clone());
     match serde_json::from_str::<Op>(&cmd) {
-        Ok(op) => {
-            if let Some(tx) = OP_TX.get() {
-                let _ = tx.send(op);
-            }
-        }
+        Ok(op) => op_send(op),
         Err(e) => set_status(|s| {
             s.last_error = Some(format!("invalid command: {}", e));
         }),
