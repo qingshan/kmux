@@ -1,7 +1,6 @@
 /* Sustained input must keep refreshing; cached rows must retain all styling. */
 var assert = require('assert');
-var fs = require('fs');
-var vm = require('vm');
+var waf = require('./waf_page.js');
 var now = 0;
 var nextId = 0;
 var timers = {};
@@ -12,8 +11,7 @@ var context = {
     clearTimeout:function (id) { delete timers[id]; },
     esc:function (s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;'); }
 };
-vm.createContext(context);
-vm.runInContext(fs.readFileSync('kpm/waf/script.js', 'utf8'), context);
+waf.load(context);
 context.fetchStatusJson = function () { reads++; };
 function advance(until) {
     while (true) {

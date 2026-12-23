@@ -5,10 +5,10 @@ Playwright-like API: `ProxyPage` has `snapshot`, `type`, `press`, `select`, and
 retrying `expect`; `KindlePage` adds real `tap`/`press` gestures, waits, and
 framebuffer screenshots; `Artifacts` writes PNG checkpoints, an animation
 manifest, and an optional MP4. `LocalFixture` and `KindleE2E` own setup and
-cleanup for isolated proxy, tmux, Herdr, and device fixtures.
+cleanup for isolated proxy, tmux, Herdr, Rex, and device fixtures.
 
-`just e2e` starts isolated, real tmux and Herdr servers and checks the same
-versioned API against both. Install tmux, Herdr, Python 3, and allow passwordless
+`just e2e` starts isolated, real tmux, Herdr, and Rex servers and checks the same
+versioned API against each. Install tmux, Herdr, Rex, Python 3, and allow passwordless
 `sudo -u "$USER"` (the proxy's local-machine transport). No Kindle is needed.
 Coverage includes inventories, literal/Unicode input and Enter, terminal output,
 session creation/selection, tab creation/navigation/closing, stale-input rejection,
@@ -28,6 +28,9 @@ the cached inventory. `herdr_events.py` adds a fault-injected socket server to
 test cache reuse, subscription loss/rejection/reconnection, missing-event
 resynchronization, simultaneous input and waits, output without metadata events,
 and subscription cleanup on detach. These run as part of `just e2e`.
+`rex_backend.py` uses a private Rex server (own socket and state) to check
+80×24 ownership and hand-back to a second client, bounded captures, reported
+agent states, quiet idle events, external renames, and restart recovery.
 Agent checks cover real Herdr fixture state reports and exact pane selection,
 per-pane status subscriptions, all five states, session/tab rollups, and clearing
 badges when an agent exits. No real coding agent is launched or prompted.
@@ -41,6 +44,9 @@ Compose tests also exercise nested icon taps, textarea focus, Shift+Enter editin
 literal multiline delivery, and sending without an extra Enter from the icon button.
 Slow touch/mouse scrolling and holds are checked to page history without opening
 the clipboard popup; clipboard history remains available from Tools → Paste.
+WAF scenarios load their scripts through `waf_page.js`, which reads the list from
+`index.html`. `waf_wiring.js` uses it to open the whole page on a fake DOM and
+taps tabs, menus, popups, keys, and settings through the real startup handler.
 `waf_overlays.js` checks all eight popup types share accessible chrome, nested
 close-icon taps and Escape restore terminal focus without remote input, all 56
 popup-to-popup transitions keep one overlay visible, and escaped error messages

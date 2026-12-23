@@ -13,7 +13,7 @@ suite below:
         test.page.press("Enter")
         test.page.expect(lambda state: "ready" in test.page.text(state))
 
-``just e2e`` runs the real tmux/Herdr proxy contract and its event failure
+``just e2e`` runs the real tmux/Herdr/Rex proxy contract and its event failure
 cases. ``just demo`` adds the Kindle WAF tour and renders its video/animation
 artifacts.
 """
@@ -253,13 +253,14 @@ class KindleE2E:
 
 
 class LocalFixture:
-    """One cleanup boundary for isolated tmux and Herdr servers."""
+    """One cleanup boundary for isolated tmux, Herdr and Rex servers."""
 
     def __init__(self):
         self.name = "kmux-e2e-{}".format(os.getpid())
         self.directory = tempfile.TemporaryDirectory(prefix="kmux-e2e-")
         self.proxy = None
         self.herdr_processes = []
+        self.rex_servers = []
         self.hosts = []
 
     def tmux(self, session="main", command="exec sh", host_id="tmux"):
@@ -282,6 +283,14 @@ class LocalFixture:
         self.hosts.append(entry)
         return entry
 
+    def rex(self, host_id="rex"):
+        """Start a private Rex server on its own socket and state directory."""
+        from rex_lib import RexServer
+        server = RexServer(self.directory.name)
+        self.rex_servers.append(server)
+        self.hosts.append(server.host(host_id))
+        return server
+
     def start_proxy(self, hosts):
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0)); port = listener.getsockname()[1]
@@ -300,13 +309,15 @@ class LocalFixture:
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             process.terminate()
             process.wait(timeout=10)
+        for server in self.rex_servers:
+            server.stop()
         self.directory.cleanup()
 
 
 class KmuxE2E:
     """Fixture-first setup for a small new backend regression.
 
-    Add `tmux()` and/or `herdr()` before `start()`. The context manager owns
+    Add `tmux()`, `herdr()` and/or `rex()` before `start()`. The context manager owns
     only its named servers, so it can never modify a developer's tmux session.
     """
 
@@ -316,10 +327,11 @@ class KmuxE2E:
 
     def tmux(self, *args, **kwargs): return self.fixtures.tmux(*args, **kwargs)
     def herdr(self, *args, **kwargs): return self.fixtures.herdr(*args, **kwargs)
+    def rex(self, *args, **kwargs): return self.fixtures.rex(*args, **kwargs)
 
     def start(self):
         if not self.fixtures.hosts:
-            raise RuntimeError("add a tmux() or herdr() fixture before start()")
+            raise RuntimeError("add a tmux(), herdr() or rex() fixture before start()")
         self.page = self.fixtures.start_proxy(self.fixtures.hosts)
         self.page.machine = self.fixtures.hosts[0]["id"]
         return self.page
@@ -334,13 +346,13 @@ def scenario(name, fn):
 
 
 def host_suite():
-    # These scenarios are retained as modules during the transition so their
-    # mature real-server assertions remain intact; this file is the only test
-    # entry point and owns their ordering/reporting.
+    # Each scenario lives in its own module; this file is the only entry point
+    # and owns their order and reporting.
     scenario("WAF controls and overlays", lambda: subprocess.run(
         ["node", str(HERE / "waf_e2e.js")], cwd=ROOT, check=True))
-    scenario("unified tmux + Herdr API", importlib.import_module("unified").main)
+    scenario("unified tmux + Herdr + Rex API", importlib.import_module("unified").main)
     scenario("Herdr event recovery", importlib.import_module("herdr_events").main)
+    scenario("Rex sizing, agents, capture and recovery", importlib.import_module("rex_backend").main)
 
 
 def demo_suite():

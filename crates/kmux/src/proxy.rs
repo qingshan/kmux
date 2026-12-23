@@ -272,12 +272,7 @@ mod tests {
                     Ok(Snapshot {
                         version: VERSION,
                         machine: "default".into(),
-                        machines: vec![],
-                        sessions: vec![],
-                        tabs: vec![],
-                        panes: vec![],
-                        selection: Default::default(),
-                        terminal: Default::default(),
+                        ..Snapshot::default()
                     })
                 },
             )

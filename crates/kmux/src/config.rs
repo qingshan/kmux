@@ -1,7 +1,7 @@
 //! kmuxd settings at `/mnt/us/kmux/var/config.json`: proxy URL, shared
 //! token, an optional SOCKS5 proxy, and the terminal size.
-//! and the terminal size. Lenient load (defaults on missing/corrupt), atomic
-//! save.
+//!
+//! Loading is lenient (defaults on a missing or corrupt file); saving is atomic.
 
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -24,7 +24,7 @@ pub struct Config {
     /// directly since the framework consumes the keys before the WebKit.
     #[serde(default = "default_buttons_device")]
     pub buttons_device: String,
-    /// Last kmux-proxy host id (`/stream?host=`). Empty → proxy default.
+    /// Last selected machine id. Empty means the proxy's default host.
     #[serde(default)]
     pub active_host: String,
 }
@@ -33,8 +33,9 @@ fn default_buttons_device() -> String {
     "/dev/input/event3".to_string()
 }
 
+/// Empty, so a token is never sent to a server the user did not choose.
 pub fn default_proxy_url() -> String {
-    "https://kmux.qingshan.dev".to_string()
+    String::new()
 }
 pub fn default_socks5() -> String {
     String::new()
@@ -44,6 +45,13 @@ pub fn default_cols() -> u16 {
 }
 pub fn default_rows() -> u16 {
     24
+}
+
+impl Config {
+    /// Whether there is enough here to contact the proxy.
+    pub fn is_complete(&self) -> bool {
+        !self.proxy_url.is_empty() && !self.token.is_empty()
+    }
 }
 
 impl Default for Config {
@@ -60,26 +68,6 @@ impl Default for Config {
     }
 }
 
-/// `GET /stream` URL. `host` empty omits the query param (proxy default).
-pub fn stream_url(proxy_url: &str, token: &str, host: &str, t: u64) -> String {
-    let base = proxy_url.trim_end_matches('/');
-    if host.is_empty() {
-        format!("{base}/stream?token={token}&t={t}")
-    } else {
-        format!("{base}/stream?token={token}&host={host}&t={t}")
-    }
-}
-
-/// `GET /hosts` URL (host inventory; no secrets in the response).
-pub fn hosts_url(proxy_url: &str, token: &str, t: u64) -> String {
-    format!(
-        "{}/hosts?token={}&t={}",
-        proxy_url.trim_end_matches('/'),
-        token,
-        t
-    )
-}
-
 pub fn load(path: &Path) -> Config {
     let Ok(text) = fs::read_to_string(path) else {
         return Config::default();
@@ -88,15 +76,8 @@ pub fn load(path: &Path) -> Config {
 }
 
 pub fn save(path: &Path, config: &Config) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("mkdir {}: {}", parent.display(), e))?;
-    }
-    let json = serde_json::to_string_pretty(config).map_err(|e| e.to_string())?;
-    let tmp = std::path::PathBuf::from(format!("{}.tmp", path.display()));
-    fs::write(&tmp, json).map_err(|e| format!("write {}: {}", tmp.display(), e))?;
-    fs::rename(&tmp, path)
-        .map_err(|e| format!("rename {} -> {}: {}", tmp.display(), path.display(), e))?;
-    Ok(())
+    let json = serde_json::to_vec_pretty(config).map_err(|e| e.to_string())?;
+    crate::storage::replace(path, &json, |tmp, data| fs::write(tmp, data))
 }
 
 #[cfg(test)]
@@ -109,7 +90,12 @@ mod tests {
         assert_eq!(c.cols, 80);
         assert_eq!(c.rows, 24);
         assert_eq!(c.socks5, "");
-        assert_eq!(c.proxy_url, "https://kmux.qingshan.dev");
+        assert_eq!(c.proxy_url, "");
+        let token_only = Config {
+            token: "t".into(),
+            ..Config::default()
+        };
+        assert!(!token_only.is_complete());
     }
 
     #[test]
@@ -128,17 +114,5 @@ mod tests {
         save(&path, &c).unwrap();
         assert_eq!(load(&path), c);
         let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn stream_url_omits_empty_host() {
-        assert_eq!(
-            stream_url("http://x:1/", "tok", "", 9),
-            "http://x:1/stream?token=tok&t=9"
-        );
-        assert_eq!(
-            stream_url("http://x:1", "tok", "home", 9),
-            "http://x:1/stream?token=tok&host=home&t=9"
-        );
     }
 }

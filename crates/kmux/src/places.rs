@@ -68,12 +68,8 @@ pub fn toggle(places: &mut Vec<SavedPlace>, place: SavedPlace) -> Result<(), Str
 }
 
 pub fn save(path: &Path, places: &[SavedPlace]) -> Result<(), String> {
-    let parent = path.parent().ok_or("invalid saved places path")?;
-    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    let tmp = path.with_extension("json.tmp");
-    let data = serde_json::to_vec(places).map_err(|e| e.to_string())?;
-    fs::write(&tmp, data).map_err(|e| e.to_string())?;
-    fs::rename(tmp, path).map_err(|e| e.to_string())
+    let json = serde_json::to_vec(places).map_err(|e| e.to_string())?;
+    crate::storage::replace(path, &json, |tmp, data| fs::write(tmp, data))
 }
 
 #[cfg(test)]

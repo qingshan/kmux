@@ -1,4 +1,4 @@
-//! Sized terminal processes for tmux control mode and Herdr attachment.
+//! Backend clients that need a sized terminal: tmux control mode and Herdr's TUI.
 use crate::{config::Config, hosts};
 use std::fs::File;
 use std::os::fd::FromRawFd;
@@ -154,7 +154,9 @@ fn spawn_on_pty(
             .stdout(Stdio::from(stdout))
             .stderr(Stdio::from(stderr));
     }
-    let child = cmd.spawn().map_err(|e| format!("spawn ssh: {e}"))?;
+    let child = cmd
+        .spawn()
+        .map_err(|e| format!("spawn terminal client: {e}"))?;
     unsafe { libc::close(slave) };
     Ok((child, master))
 }

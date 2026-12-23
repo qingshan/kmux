@@ -82,21 +82,18 @@ pub fn load(path: &Path) -> Store {
 }
 
 pub fn save(path: &Path, store: &Store) -> Result<(), String> {
-    let parent = path.parent().ok_or("invalid compose path")?;
-    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    let tmp = path.with_extension("json.tmp");
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&tmp)
-        .map_err(|e| e.to_string())?;
-    file.set_permissions(fs::Permissions::from_mode(0o600))
-        .map_err(|e| e.to_string())?;
-    file.write_all(&serde_json::to_vec(store).map_err(|e| e.to_string())?)
-        .map_err(|e| e.to_string())?;
-    fs::rename(tmp, path).map_err(|e| e.to_string())
+    let json = serde_json::to_vec(store).map_err(|e| e.to_string())?;
+    // Drafts can hold secrets the user was about to paste.
+    crate::storage::replace(path, &json, |tmp, data| {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(tmp)?;
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        file.write_all(data)
+    })
 }
 
 #[cfg(test)]
@@ -139,12 +136,7 @@ mod tests {
                     Ok(Snapshot {
                         version: crate::api::VERSION,
                         machine: "host".into(),
-                        machines: vec![],
-                        sessions: vec![],
-                        tabs: vec![],
-                        panes: vec![],
-                        selection: Default::default(),
-                        terminal: Default::default(),
+                        ..Snapshot::default()
                     })
                 } else {
                     Err("backend timed out".into())

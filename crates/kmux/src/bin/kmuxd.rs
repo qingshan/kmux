@@ -75,7 +75,7 @@ fn main() {
         s.saved_places = saved_places;
         s.compose_draft = compose.draft;
         s.compose_receipt = compose.receipt;
-        s.configured = !cfg.proxy_url.is_empty() && !cfg.token.is_empty();
+        s.configured = cfg.is_complete();
         s.proxy_url = cfg.proxy_url.clone();
         s.socks5 = cfg.socks5.clone();
         s.cols = cfg.cols;
@@ -84,16 +84,15 @@ fn main() {
             s.active_host = Some(cfg.active_host.clone());
         }
     });
-    write_status_file();
     log_line("daemon start");
 
     service.register_properties();
 
-    std::thread::spawn(workers::button_thread);
-    std::thread::spawn(workers::poll_thread);
+    thread::spawn(workers::button_thread);
+    thread::spawn(workers::poll_thread);
 
     while KEEP_RUNNING.load(Ordering::SeqCst) {
-        std::thread::sleep(Duration::from_secs(1));
+        thread::sleep(Duration::from_secs(1));
     }
 
     drop(service);

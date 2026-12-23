@@ -1,9 +1,9 @@
 [package]
 name = "kmux-proxy"
-version = "0.6.0"
+version = "0.7.5"
 edition.workspace = true
 license.workspace = true
-description = "tmux control-mode HTTP bridge (runs on the server; the Kindle kmuxd streams through it)"
+description = "HTTP proxy that connects the Kindle kmuxd to tmux, Herdr, and Rex over SSH"
 
 [dependencies]
 libc = "0.2"

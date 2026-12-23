@@ -3,11 +3,10 @@
  * the remote pane. */
 var assert = require("assert");
 var fs = require("fs");
-var vm = require("vm");
+var waf = require("./waf_page.js");
 
 var markup = fs.readFileSync("kpm/waf/index.html", "utf8");
 var css = fs.readFileSync("kpm/waf/style.css", "utf8");
-var source = fs.readFileSync("kpm/waf/script.js", "utf8");
 assert(/data-act="read"[^>]*id="btn-read"/.test(markup),
     "Tools must include a Read control");
 assert(/id="tab-read"/.test(markup),
@@ -59,8 +58,7 @@ var context = {
         return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;");
     }
 };
-vm.createContext(context);
-vm.runInContext(source, context);
+waf.load(context);
 context.setState = function () {};
 context.sendCmd = function (op) { sent.push(op); };
 

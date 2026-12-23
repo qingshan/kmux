@@ -1,5 +1,7 @@
 //! HTTP framing, authentication, and routing for the versioned proxy API.
 use crate::{config::Config, unified};
+use kmuxd::api::{Action, ChangesRequest, Request, VERSION};
+use serde::{de::DeserializeOwned, Serialize};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::time::Duration;
@@ -10,66 +12,76 @@ fn token_ok(cfg: &Config, given: &str) -> bool {
     !given.is_empty() && given == cfg.token
 }
 
+type Response = (&'static str, serde_json::Value);
+
+fn error(status: &'static str, message: impl ToString) -> Response {
+    (status, serde_json::json!({"error": message.to_string()}))
+}
+
 pub(crate) fn handle(mut stream: TcpStream, cfg: &Config) {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
-    let result = read_request(&mut stream);
-    let (code, value) = match result {
-        Err(e) => ("400 Bad Request", serde_json::json!({"error":e})),
-        Ok((method, path, _body)) if method == "GET" && path == "/health" => (
-            "200 OK",
-            serde_json::json!({"ok":true,"version":kmuxd::api::VERSION}),
-        ),
-        Ok((method, path, body)) if method == "POST" && path == "/v1/changes" => {
-            match serde_json::from_slice::<kmuxd::api::ChangesRequest>(&body) {
-                Err(e) => (
-                    "400 Bad Request",
-                    serde_json::json!({"error": e.to_string()}),
-                ),
-                Ok(r) if !token_ok(cfg, &r.token) => (
-                    "401 Unauthorized",
-                    serde_json::json!({"error":"unauthorized"}),
-                ),
-                Ok(r) => match unified::changes(cfg, r) {
-                    Ok(value) => ("200 OK", serde_json::to_value(value).unwrap()),
-                    Err(e) => ("409 Conflict", serde_json::json!({"error": e})),
-                },
-            }
-        }
-        Ok((method, path, body)) if method == "POST" && path == "/v1/action" => {
-            match serde_json::from_slice::<kmuxd::api::Request>(&body) {
-                Err(e) => (
-                    "400 Bad Request",
-                    serde_json::json!({"error":e.to_string()}),
-                ),
-                Ok(r) if !token_ok(cfg, &r.token) => (
-                    "401 Unauthorized",
-                    serde_json::json!({"error":"unauthorized"}),
-                ),
-                Ok(r) => {
-                    if matches!(r.action, kmuxd::api::Action::Diagnose) {
-                        let _ = stream.set_read_timeout(Some(Duration::from_secs(25)));
-                        let _ = stream.set_write_timeout(Some(Duration::from_secs(25)));
-                    }
-                    match unified::request(cfg, r) {
-                        Ok(snapshot) => ("200 OK", serde_json::to_value(snapshot).unwrap()),
-                        Err(e) => ("409 Conflict", serde_json::json!({"error": e})),
-                    }
-                }
-            }
-        }
-        _ => (
-            "404 Not Found",
-            serde_json::json!({"error":"use POST /v1/action with API version 1"}),
-        ),
+    set_timeouts(&stream, 10);
+    let (status, value) = match read_request(&mut stream) {
+        Ok((method, path, body)) => route(&stream, cfg, &method, &path, &body),
+        Err(e) => error("400 Bad Request", e),
     };
     let body = value.to_string();
     let _ = write!(
         stream,
-        "HTTP/1.1 {code}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
 }
+
+fn set_timeouts(stream: &TcpStream, seconds: u64) {
+    let timeout = Some(Duration::from_secs(seconds));
+    let _ = stream.set_read_timeout(timeout);
+    let _ = stream.set_write_timeout(timeout);
+}
+
+fn route(stream: &TcpStream, cfg: &Config, method: &str, path: &str, body: &[u8]) -> Response {
+    match (method, path) {
+        ("GET", "/health") => ("200 OK", serde_json::json!({"ok":true,"version":VERSION})),
+        ("POST", "/v1/changes") => api(
+            cfg,
+            body,
+            |r: &ChangesRequest| &r.token,
+            |r| unified::changes(cfg, r),
+        ),
+        ("POST", "/v1/action") => api(
+            cfg,
+            body,
+            |r: &Request| &r.token,
+            |r| {
+                if matches!(r.action, Action::Diagnose) {
+                    set_timeouts(stream, 25); // Probes every machine over SSH.
+                }
+                unified::request(cfg, r)
+            },
+        ),
+        _ => error("404 Not Found", "use POST /v1/action with API version 1"),
+    }
+}
+
+/// Parse, authenticate, and run one API request.
+fn api<T: DeserializeOwned, R: Serialize>(
+    cfg: &Config,
+    body: &[u8],
+    token: impl Fn(&T) -> &str,
+    run: impl FnOnce(T) -> Result<R, String>,
+) -> Response {
+    let request = match serde_json::from_slice::<T>(body) {
+        Ok(request) => request,
+        Err(e) => return error("400 Bad Request", e),
+    };
+    if !token_ok(cfg, token(&request)) {
+        return error("401 Unauthorized", "unauthorized");
+    }
+    match run(request) {
+        Ok(value) => ("200 OK", serde_json::to_value(value).unwrap()),
+        Err(e) => error("409 Conflict", e),
+    }
+}
+
 fn read_request(stream: &mut impl Read) -> Result<(String, String, Vec<u8>), String> {
     let mut head = Vec::new();
     let mut byte = [0; 1];

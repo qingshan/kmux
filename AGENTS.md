@@ -1,13 +1,14 @@
 # Contributor guide
 
 `kmux` is a terminal client for a jailbroken Kindle Oasis 10th generation
-(`kindlehf`). The Kindle displays remote tmux sessions and Herdr workspaces;
+(`kindlehf`). The Kindle displays remote tmux sessions, Herdr workspaces, and Rex sessions;
 the native `kmux-proxy` companion owns SSH and backend connections.
 
 ## Repository map
 
-- `crates/kmux/` — Kindle daemon logic and the `kmuxd` LIPC service.
-- `crates/kmux-proxy/` — native host proxy and tmux/Herdr backends.
+- `crates/kmux/` — Kindle daemon logic and the `kmuxd` LIPC service. The library
+  also holds the API types and terminal model that the proxy links.
+- `crates/kmux-proxy/` — native host proxy and tmux/Herdr/Rex backends.
 - `kpm/` — Kindle package, install scripts, WAF, fonts, and configuration.
 - `common/` — shared KPM helpers and WAF base assets.
 - `tests/e2e/` — the single E2E runner, shared page API, host scenarios, and
@@ -21,7 +22,7 @@ the native `kmux-proxy` companion owns SSH and backend connections.
 ```sh
 just test        # Rust, proxy, and WAF tests
 just proxy       # native release build of kmux-proxy
-just e2e         # real isolated tmux + Herdr API tests; no Kindle required
+just e2e         # real isolated tmux + Herdr + Rex API tests; no Kindle required
 just toolchain   # install the kindlehf cross-compiler once
 just package     # cross-compile kmuxd and write dist/*.kpkg
 just demo        # host tests, Kindle tour, and MP4/GIF rendering
@@ -44,7 +45,7 @@ HTTP API:
 
 ```text
 WAF ── LIPC cmd/status.json ──> kmuxd ── HTTPS /v1/action ──> kmux-proxy
-                                                        └── SSH ──> tmux/Herdr
+                                                        └── SSH ──> tmux/Herdr/Rex
 ```
 
 The proxy API uses `POST /v1/action` for commands and `POST /v1/changes` for
@@ -63,34 +64,47 @@ Mesquite WebKitGTK 1.0.7.2 supports ES5 JavaScript and CSS2-era layout:
 - keep text and controls legible in grayscale and at the terminal’s effective
   font size.
 
+`kpm/waf/` has no modules: `index.html` loads one plain script per area
+(`render.js`, `switcher.js`, `compose.js`, ...) into a shared global scope, and
+`script.js` wires them together last. Put state beside the code that owns it,
+run nothing before `DOMContentLoaded`, and add each new file to `index.html`;
+the tests and package version update read the list from there.
+
 WAF changes require a cache-busting `?v=` update in the package assets and a
 package version bump before sideloading. The package installer preserves the
 user’s `/mnt/us/kmux/var/` configuration.
 
-## tmux and Herdr behavior
+## tmux, Herdr, and Rex behavior
 
-The proxy must stay on tmux control mode (`tmux -CC`). Use control-mode
-commands for inventory, input, snapshots, copy mode, and tab navigation. The
-selected terminal pane is maintained at 80×24. kmux can select panes that
-already exist, but it does not provide pane creation or pane splitting.
+Everything specific to one backend belongs in its file under
+`crates/kmux-proxy/src/backend/`; `backend/mod.rs` owns the shared connection.
+kmux can select panes that already exist, but it does not provide pane creation
+or pane splitting.
 
-For the file picker, request the pane’s working directory with:
+The proxy must stay on tmux control mode (`tmux -CC`) for the active machine.
+Use control-mode commands for inventory, input, snapshots, and tab navigation.
+The selected terminal pane is maintained at 80×24. Discovery on inactive
+machines runs `tmux_inventory.py` and must never attach a client.
 
-```text
-display -p 'KMUXCWD #{pane_current_path}'
-```
+Copy mode is the proxy's own: `copy.rs` freezes one capture and handles every
+copy key, search, and selection itself. Do not enter tmux copy mode; it would
+change what the user's desktop client shows.
 
-Then run an absolute command and pipe results through `load-buffer` and
-`show-buffer`. Never type `ls` into the user’s pane, and never let `run-shell`
-emit untagged stdout: it can be mistaken for a terminal snapshot.
-
-Use `send-keys` / `send-keys -l` through the proxy action API. In copy mode,
-WAF uses `capture-pane -M`; scrolling uses `send-keys -X page-up/down`.
+The file picker runs `list_files.py` as a separate command on the machine, for
+every backend. Never type `ls` into the user’s pane.
 
 Herdr is accessed through the proxy’s socket bridge. Event subscriptions wake
 refreshes and invalidate inventory; polling and reconnect are required fallback
 paths. Herdr output is read by timed captures because output-match events are
 not a raw terminal stream.
+
+Rex is accessed through `rex_bridge.py`, which runs the documented `rex` CLI;
+its socket framing is undocumented, so do not speak it directly. Selecting a
+pane keeps one Rex client attached that owns the block at 80×24. Release it
+when the selection changes, claim it once per selection, and never leave it
+running: Rex returns the size to the desktop client when it exits. Ignore
+client events, because every bridge request is itself a client. Tests must use
+`RexServer` in `tests/e2e/rex_lib.py`, never the developer's own server.
 
 ## E2E tests and demo
 
@@ -99,7 +113,7 @@ than assembling SSH, HTTP, LIPC, or screenshot plumbing in a scenario:
 
 - `ProxyPage` provides snapshot, input, selection, text, and retrying expects;
 - `KindlePage` adds real XTEST taps, key presses, typing, waits, and screenshots;
-- `LocalFixture` owns local proxy/tmux/Herdr setup and cleanup;
+- `LocalFixture` owns local proxy/tmux/Herdr/Rex setup and cleanup;
 - `KindleE2E` owns temporary device configuration and named remote fixtures;
 - `Artifacts` writes screenshot manifests and optional video output.
 
@@ -130,8 +144,8 @@ For a developer sideload, copy `dist/kmux_*_kindlehf.kpkg` to
 `/mnt/us/tmp/`, unpack it directly under
 `/mnt/us/kmc/kpm/packages/kmux/` without stripping path components, and run
 its `install.sh`. The archive has a mixed layout: WAF and installer files are
-at its root, while the daemon is under `kmux/`. Reopen the WAF after
-installation. Preserve the user’s `var/` directory and do not expose proxy
+at its root, while the daemon is under `kmux/`. Restart the Kindle
+(or kmux's own Mesquite process) afterwards; Exit and reopen keeps the old page. Preserve the user’s `var/` directory and do not expose proxy
 tokens in logs, screenshots, API responses, or documentation examples.
 
 See [`docs/architecture.md`](docs/architecture.md),

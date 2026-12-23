@@ -3,18 +3,18 @@
 <head>
 <meta charset="utf-8">
 <title>kmux</title>
-<link rel="stylesheet" type="text/css" href="waf-base.css?v=0.6.10">
-<link rel="stylesheet" type="text/css" href="style.css?v=0.6.10">
+<link rel="stylesheet" type="text/css" href="waf-base.css?v=0.7.5">
+<link rel="stylesheet" type="text/css" href="style.css?v=0.7.5">
 </head>
 <body>
 <div class="page">
     <div class="top">
-        <div id="window-tabs" class="wintabs"></div>
         <div class="tabs">
             <button id="tab-read" type="button" class="tab" title="Reading mode" aria-label="Reading mode"><span aria-hidden="true">&#xF02D;</span></button>
             <button id="tab-settings" type="button" class="tab" title="Settings">&#xF013;</button>
             <button id="btn-exit" type="button" class="tab" title="Exit kmux">&#xF08B;</button>
         </div>
+        <div id="window-tabs" class="wintabs"></div>
     </div>
     <div id="win-menu" class="win-menu overlay" role="dialog" aria-labelledby="menu-title" style="display:none">
         <div class="overlay-header">
@@ -96,11 +96,11 @@
             <button type="button" id="close-view-settings" class="overlay-icon" title="Close settings" aria-label="Close settings"><span aria-hidden="true">&#xF00D;</span></button>
             <div id="settings-title" class="overlay-title">Settings</div>
         </div>
-        <div class="overlay-field"><label for="f-proxy">Proxy URL</label><input type="text" id="f-proxy" value="https://kmux.qingshan.dev" placeholder="https://kmux.qingshan.dev"></div>
+        <div class="overlay-field"><label for="f-proxy">Proxy URL</label><input type="text" id="f-proxy" placeholder="https://kmux.example.com"></div>
         <div class="overlay-field"><label for="f-token">Shared token</label><input type="text" id="f-token" placeholder="Leave blank to keep the saved token"></div>
         <div class="overlay-field"><label for="f-socks5">SOCKS5 proxy (optional)</label><input type="text" id="f-socks5" placeholder="Blank for direct HTTPS"></div>
         <div class="overlay-footer">
-            <button id="btn-diagnose" type="button" class="overlay-text-btn" title="Check proxy, SSH, tmux and Herdr" aria-label="Diagnose connection">Diagnose</button>
+            <button id="btn-diagnose" type="button" class="overlay-text-btn" title="Check proxy, SSH, tmux, Herdr and Rex" aria-label="Diagnose connection">Diagnose</button>
             <button id="btn-save" class="overlay-icon overlay-primary active" type="button" title="Save settings" aria-label="Save settings">&#xF0C7;</button>
         </div>
         <div id="diagnose-report" class="diagnose-report overlay-message" style="display:none"></div>
@@ -186,8 +186,24 @@
         <textarea id="clip-ta" class="hidden-capture"></textarea>
     </div>
 </div>
-<script type="text/javascript" src="waf-base.js?v=0.6.10"></script>
-<script type="text/javascript" src="script.js?v=0.6.10"></script>
-<script type="text/javascript" src="snippet-overlay.js?v=0.6.10"></script>
+<script type="text/javascript" src="waf-base.js?v=0.7.5"></script>
+<script type="text/javascript" src="commands.js?v=0.7.5"></script>
+<script type="text/javascript" src="ui.js?v=0.7.5"></script>
+<script type="text/javascript" src="overlays.js?v=0.7.5"></script>
+<script type="text/javascript" src="inventory.js?v=0.7.5"></script>
+<script type="text/javascript" src="grid.js?v=0.7.5"></script>
+<script type="text/javascript" src="scroll.js?v=0.7.5"></script>
+<script type="text/javascript" src="render.js?v=0.7.5"></script>
+<script type="text/javascript" src="tabs.js?v=0.7.5"></script>
+<script type="text/javascript" src="switcher.js?v=0.7.5"></script>
+<script type="text/javascript" src="keyboard.js?v=0.7.5"></script>
+<script type="text/javascript" src="prompt.js?v=0.7.5"></script>
+<script type="text/javascript" src="reading.js?v=0.7.5"></script>
+<script type="text/javascript" src="clipboard.js?v=0.7.5"></script>
+<script type="text/javascript" src="files.js?v=0.7.5"></script>
+<script type="text/javascript" src="compose.js?v=0.7.5"></script>
+<script type="text/javascript" src="settings.js?v=0.7.5"></script>
+<script type="text/javascript" src="snippet-overlay.js?v=0.7.5"></script>
+<script type="text/javascript" src="script.js?v=0.7.5"></script>
 </body>
 </html>

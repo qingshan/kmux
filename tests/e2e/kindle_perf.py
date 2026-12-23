@@ -168,8 +168,12 @@ def main(args):
     name = "kmux-perf-{}".format(os.getpid())
     with KindleE2E() as test:
         package = json.loads((ROOT / "kpm/manifest.json").read_text())
-        local_waf = hashlib.sha256((ROOT / "kpm/waf/script.js").read_bytes()).hexdigest()
-        device_waf = test.device.ssh("sha256sum /mnt/us/kmux/waf/script.js").stdout.split()[0]
+        # One digest over every packaged script, in name order.
+        scripts = sorted(path.name for path in (ROOT / "kpm/waf").glob("*.js"))
+        local_waf = hashlib.sha256(
+            b"".join((ROOT / "kpm/waf" / name).read_bytes() for name in scripts)).hexdigest()
+        device_waf = test.device.ssh(
+            "cd /mnt/us/kmux/waf && cat " + " ".join(scripts) + " | sha256sum").stdout.split()[0]
         now = datetime.now(timezone.utc)
         common = {"date_utc": now.isoformat(), "run_id": now.strftime("%Y%m%dT%H%M%SZ"),
                   "fixture": name, "source_package": ".".join(map(str, package["version"])),

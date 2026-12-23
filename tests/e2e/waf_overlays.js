@@ -1,7 +1,7 @@
 /* All overlay open/close paths use the real WAF functions and ES5 DOM stubs. */
 var assert = require('assert');
 var fs = require('fs');
-var vm = require('vm');
+var waf = require('./waf_page.js');
 var markup = fs.readFileSync('kpm/waf/index.html', 'utf8');
 assert(/<button(?=[^>]*data-act="files")(?=[^>]*id="btn-files")(?=[^>]*title="Choose file for compose")[^>]*>Files<\/button>/.test(markup));
 assert(/<button(?=[^>]*data-act="read")(?=[^>]*id="btn-read")(?=[^>]*aria-label="Reading mode")[^>]*><span[^>]*>/.test(markup));
@@ -31,9 +31,7 @@ var context = { document:doc, Date:Date,
     setTimeout:function (fn) { timers.push(fn); return timers.length; }, clearTimeout:function () {},
     esc:function (text) { return String(text).replace(/&/g,'&amp;').replace(/</g,'&lt;'); }
 };
-vm.createContext(context);
-vm.runInContext(fs.readFileSync('kpm/waf/script.js','utf8') + '\n' +
-    fs.readFileSync('kpm/waf/snippet-overlay.js','utf8'), context);
+waf.load(context);
 context.sendCmd = function (op) { sent.push(op); };
 context.pokeScreen = function () {};
 context.clearMods = function () {};
@@ -120,7 +118,7 @@ assert(!/padding-left:\s*0\.15em[\s\S]{0,80}#view-settings|#view-settings[\s\S]{
     'Settings must use shared overlay padding, not the page chrome inset');
 ['.overlay-title','.overlay .overlay-icon','.overlay .search-field','.overlay input',
  '.overlay textarea','.overlay .search-field input','.overlay-field label','.win-menu-item',
- '.paste-item','.overlay .agent-badge','.overlay .empty','.paste-empty','.overlay-message',
+ '.paste-item','.overlay .empty','.paste-empty','.overlay-message',
  '.overlay .note','.compose-hint','.overlay .menu-group'].forEach(function (selector) {
     assert.equal(fontScale(selector),1,selector+' must not rescale popup text');
 });
